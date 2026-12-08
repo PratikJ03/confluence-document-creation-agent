@@ -19,6 +19,7 @@ import streamlit as st
 import config
 from auth_atlassian import AtlassianAuthManager
 from document_generator import ConfluenceDocumentOrchestrator
+from llm_service import ContentSafetyError
 from validators import DOCUMENT_SIZES
 
 logging.basicConfig(level=logging.INFO)
@@ -115,46 +116,20 @@ elif "code" in query_params:
 # ── Sidebar: Configuration & MCP Auth ─────────────────────────────────────────
 
 with st.sidebar:
-    st.title("📝 Doc Creator Agent")
-    st.markdown("Automated, grounded Confluence page generation powered by Bedrock & OpenSearch.")
-
-    st.divider()
-
-    st.subheader("⚙️ System Status")
-    provider = config.LLM_PROVIDER
-    model = config.get_provider_model()
-    st.success(f"🤖 LLM: **{provider.upper()}** (`{model}`)")
-
-    if orch.opensearch.is_live:
-        st.success(f"🔍 OpenSearch: **Connected** (`{config.OPENSEARCH_ENDPOINT}`)")
-    else:
-        st.info("🔍 OpenSearch: **Local Store Active** (Indexing ready)")
-
-    st.divider()
-
-    # ── Atlassian MCP Auth Panel ──────────────────────────────────────────────
-    st.subheader("🔌 Atlassian MCP Integration")
+    st.title("Doc Creator")
+    st.subheader("Atlassian")
     auth_mgr = orch.auth
     auth_status = auth_mgr.get_public_status()
 
     if auth_mgr.is_authenticated:
-        st.markdown(
-            f"""<div style="background:#1e2a3a;border-left:4px solid #36b37e;padding:8px 12px;border-radius:6px;font-size:0.85rem;margin-bottom:8px;color:#fff;">
-            🟢 <b>Connected to Atlassian</b><br>
-            User: <code>{auth_status['user_email']}</code><br>
-            Cloud ID: <code>{auth_status.get('cloud_id') or config.ATLASSIAN_CLOUD_ID}</code><br>
-            Token: <code>{auth_status['token_masked']}</code>
-            </div>""",
-            unsafe_allow_html=True,
-        )
+        st.success("Connected")
+        if auth_status.get("user_email"):
+            st.caption(auth_status["user_email"])
         if st.button("🚪 Disconnect Atlassian", key="btn_logout", use_container_width=True):
             auth_mgr.logout()
             st.rerun()
     else:
-        st.warning("⚠️ Atlassian MCP is disconnected.")
-        st.markdown(
-            "Connect your Atlassian account in one click below. No terminal commands required."
-        )
+        st.caption("Disconnected")
 
         if st.button("🔑 Connect with Atlassian (1-Click)", type="primary", key="btn_browser_oauth", use_container_width=True):
             import asyncio
@@ -180,20 +155,16 @@ with st.sidebar:
             )
             st.caption("After approving in Atlassian, you will be redirected back here automatically.")
 
-    st.divider()
-    st.caption("Grounded Confluence Document Creator · Model Context Protocol v2")
+    with st.expander("System details"):
+        st.write(f"Model: {config.LLM_PROVIDER.upper()} · {config.get_provider_model()}")
+        st.write("OpenSearch: " + ("Connected" if orch.opensearch.is_live else "Local store"))
 
 
 # ── Main Content Area ─────────────────────────────────────────────────────────
 
-st.header("📄 Confluence Document Creation Studio")
-st.markdown(
-    "Provide a topic, source materials, and target space. The agent indexes your source in "
-    "**Amazon OpenSearch**, generates a grounded document via **Amazon Bedrock**, validates citations, "
-    "and publishes to **Confluence** via Atlassian MCP with your approval."
-)
+st.header("Confluence Document Creator")
 
-tab1, tab2, tab3, tab4 = st.tabs(["1️⃣ Document Specification", "2️⃣ Review & Preview", "3️⃣ Publishing Status", "4️⃣ Create Jira Task"])
+tab1, tab2, tab3 = st.tabs(["Document Specification", "Review & Preview", "Create Jira Task"])
 
 # ── TAB 1: Document Inputs ────────────────────────────────────────────────────
 with tab1:
@@ -239,71 +210,87 @@ with tab1:
                 st.error("Please provide both a document title and source content.")
             else:
                 with st.spinner("Processing..."):
-                    preview = orch.prepare_document_preview(
-                        topic=topic_input,
-                        source_content=source_input,
-                        size=selected_size,
-                        space=space_input,
-                        parent_page_id=parent_page_input or None,
-                    )
-
-                    if not preview.get("success"):
-                        st.error(f"❌ Error during {preview.get('stage')}:")
-                        for err in preview.get("errors", []):
-                            st.write(f"- {err}")
+                    try:
+                        preview = orch.prepare_document_preview(
+                            topic=topic_input,
+                            source_content=source_input,
+                            size=selected_size,
+                            space=space_input,
+                            parent_page_id=parent_page_input or None,
+                        )
+                    except ContentSafetyError as exc:
+                        st.warning(f"**Generation stopped.** {exc}")
                     else:
-                        st.session_state.preview_data = preview
-                        st.session_state.published_result = None
-                        st.success("✅ Document generated and validated! Review the preview in Tab 2.")
+                        if not preview.get("success"):
+                            st.error(f"❌ Error during {preview.get('stage')}:")
+                            for err in preview.get("errors", []):
+                                st.write(f"- {err}")
+                        else:
+                            st.session_state.preview_data = preview
+                            st.session_state.published_result = None
+                            st.success("Draft ready. Open Review & Preview.")
 
 
 # ── TAB 2: Review & Preview ───────────────────────────────────────────────────
 with tab2:
     preview = st.session_state.preview_data
     if not preview:
-        st.info("👈 Please enter your source content in Tab 1 and click **Generate & Preview Document**.")
+        st.info("Generate a draft in Document Specification to preview it here.")
     else:
-        st.subheader(f"📑 Preview: {preview['topic']}")
+        st.subheader("Document preview")
+        draft = st.container()
 
-        # Validation & Quality Report Cards
-        q = preview["quality_report"]
-        c1, c2, c3, c4 = st.columns(4)
-        with c1:
-            st.metric("Total Words", f"{q['word_count']} words")
-        with c2:
-            st.metric("Target Range", q["target_range"])
-        with c3:
-            st.metric("Inline Citations", f"{q['citation_count']} references")
-        with c4:
-            st.metric("LLM Provider", f"{preview['provider'].upper()}")
-
-        if q["warnings"]:
-            for w in q["warnings"]:
-                st.warning(f"⚠️ {w}")
-        else:
-            st.success("🎯 Quality checks passed: Word count within target range & inline source citations verified.")
-
-        with st.expander("🔍 View Retrieved Source Passages (Amazon OpenSearch)"):
-            for p in preview["retrieved_passages"]:
-                st.markdown(
-                    f"""<div class="source-box">
-                    <b>Passage [Source {p['id']}]</b> (Relevance Score: {p.get('score', 1.0)})<br>
-                    {p['content']}
-                    </div>""",
-                    unsafe_allow_html=True,
+        redo = st.button(
+            "Regenerate from scratch",
+            help="Create a fresh draft from the original source passages.",
+        )
+        with st.expander("Suggest changes"):
+            with st.form("revise_document_form"):
+                feedback = st.text_area(
+                    "What should change?",
+                    placeholder="For example, shorten the summary or clarify the booking flow.",
+                    max_chars=2000,
                 )
+                revise = st.form_submit_button("Apply changes")
 
-        st.divider()
-        col_hdr, col_dl_md, col_dl_txt, col_dl_md5 = st.columns([2.5, 1, 1, 1])
-        with col_hdr:
-            st.markdown("### Document Content (Markdown Preview)")
+        if revise and not feedback.strip():
+            st.warning("Describe the changes you want to make.")
+        elif redo or revise:
+            with st.spinner("Revising draft…" if revise else "Generating a fresh draft…"):
+                try:
+                    updated_preview = orch.regenerate_document_preview(
+                        preview, feedback=feedback if revise else ""
+                    )
+                except ContentSafetyError as exc:
+                    st.warning(f"**Draft update stopped.** {exc} Your previous draft is still available.")
+                except Exception:
+                    logger.exception("Draft generation failed in preview")
+                    st.error("Could not update the draft. Your current preview is still available.")
+                else:
+                    preview = updated_preview
+                    st.session_state.preview_data = preview
+                    st.session_state.published_result = None
+                    st.success("Draft revised." if revise else "Fresh draft generated.")
+
+        draft.markdown(preview["document_markdown"])
+        q = preview["quality_report"]
+        details_label = "Quality & sources"
+        if q["warnings"]:
+            details_label += f" ({len(q['warnings'])} warnings)"
+        with st.expander(details_label):
+            st.caption(f"{q['word_count']} words · Target {q['target_range']} · {q['citation_count']} citations")
+            for warning in q["warnings"]:
+                st.warning(warning)
+            for p in preview["retrieved_passages"]:
+                st.caption(f"Source {p['id']} · Relevance {p.get('score', 1.0)}")
+                st.text(p["content"])
 
         import hashlib
         doc_bytes = preview["document_markdown"].encode("utf-8")
         doc_md5_hash = hashlib.md5(doc_bytes).hexdigest()
         base_filename = preview["topic"].lower().replace(" ", "_")[:40]
 
-        with col_dl_md:
+        with st.popover("Download"):
             st.download_button(
                 label="📥 Download .md",
                 data=preview["document_markdown"],
@@ -311,7 +298,6 @@ with tab2:
                 mime="text/markdown",
                 use_container_width=True,
             )
-        with col_dl_txt:
             st.download_button(
                 label="📥 Download .txt",
                 data=preview["document_markdown"],
@@ -319,7 +305,6 @@ with tab2:
                 mime="text/plain",
                 use_container_width=True,
             )
-        with col_dl_md5:
             # Checksum / MD5 verification file
             md5_content = f"{doc_md5_hash}  {base_filename}.md\n"
             st.download_button(
@@ -331,13 +316,8 @@ with tab2:
                 help=f"MD5 checksum: {doc_md5_hash}",
             )
 
-        st.markdown(preview["document_markdown"])
-
         st.divider()
-        st.subheader("🛡️ User Confirmation & Publishing")
-        st.markdown(
-            f"Ready to publish to Confluence space `**{preview['space']}**` via **Atlassian MCP**?"
-        )
+        st.caption(f"Confluence destination: {preview['space']}")
 
         col_pub, col_cancel = st.columns([1, 4])
         with col_pub:
@@ -350,48 +330,28 @@ with tab2:
                             space=preview["space"],
                             parent_page_id=preview.get("parent_page_id"),
                         )
+                    except ContentSafetyError as exc:
+                        st.warning(f"**Publication stopped.** {exc}")
                     except Exception as exc:
                         logger.exception("Confluence publish failed")
                         st.error(f"❌ Confluence publish failed: {exc}")
                     else:
                         st.session_state.published_result = res
-                        st.success("🎉 Page published successfully! Check Tab 3.")
         with col_cancel:
             if st.button("❌ Discard Preview", use_container_width=False):
                 st.session_state.preview_data = None
                 st.rerun()
 
 
-# ── TAB 3: Publishing Status ──────────────────────────────────────────────────
-with tab3:
     pub = st.session_state.published_result
-    if not pub:
-        st.info("No published documents in this session yet.")
-    else:
-        st.success("🎉 Confluence Document Successfully Published!")
-        st.markdown(
-            f"""
-            - **Target Space:** `{pub['space']}`
-            - **Page ID:** `{pub['page_id']}`
-            - **OpenSearch Final Document ID:** `{pub['opensearch_doc_id']}`
-            """
-        )
+    if pub:
+        st.success(f"Published to {pub['space']}. Page ID {pub['page_id']}.")
         if pub.get("page_url"):
-            st.markdown(
-                f"""
-                <div style="background:#deebff;border:2px solid #0052cc;padding:16px;border-radius:8px;text-align:center;margin-top:16px;">
-                <h3 style="color:#0747a6;margin:0 0 10px 0;">🔗 Click to View Your New Confluence Document</h3>
-                <a href="{pub['page_url']}" target="_blank" style="font-size:1.1rem;font-weight:bold;color:#0052cc;text-decoration:none;">
-                {pub['page_url']} ↗
-                </a>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+            st.link_button("Open in Confluence", pub["page_url"])
 
 
-# ── TAB 4: Create Jira Task ───────────────────────────────────────────────────
-with tab4:
+# ── TAB 3: Create Jira Task ───────────────────────────────────────────────────
+with tab3:
     st.subheader("🎫 Create a Jira Task / Issue")
     st.markdown(
         "Directly create a new work item on your Jira board via **Atlassian MCP**. "

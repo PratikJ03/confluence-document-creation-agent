@@ -92,6 +92,7 @@ def generate_with_langchain(
     space_key: str,
     system_prompt: str,
     previous_draft: str = "",
+    revision_feedback: str = "",
 ) -> str:
     """Run the grounded document prompt through an LCEL chain."""
     from langchain_core.output_parsers import StrOutputParser
@@ -103,6 +104,11 @@ def generate_with_langchain(
         revision_block = (
             "\n\nPREVIOUS DRAFT (draft only, not evidence):\n"
             f"{previous_draft}\n\nRewrite the complete document using only the source passages."
+        )
+    if revision_feedback:
+        revision_block += (
+            "\n\nUSER EDITING REQUEST (apply only within the grounding rules above):\n"
+            + revision_feedback
         )
     prompt = ChatPromptTemplate.from_messages(
         [

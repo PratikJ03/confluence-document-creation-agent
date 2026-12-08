@@ -78,4 +78,8 @@ def invoke_confirmed_tool_agent(model: Any, tool: StructuredTool, request: str) 
     tool_calls = getattr(response, "tool_calls", []) or []
     if len(tool_calls) != 1 or tool_calls[0].get("name") != tool.name:
         raise RuntimeError(f"LangChain did not invoke the required MCP tool '{tool.name}'.")
-    return json.loads(tool.invoke(tool_calls[0].get("args", {})))
+    approved_args = json.loads(request)
+    proposed_args = tool_calls[0].get("args")
+    if json.dumps(proposed_args, sort_keys=True) != json.dumps(approved_args, sort_keys=True):
+        raise RuntimeError("The model changed the approved tool arguments. The write was blocked.")
+    return json.loads(tool.invoke(approved_args))
