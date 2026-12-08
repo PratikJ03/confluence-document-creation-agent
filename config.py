@@ -16,6 +16,7 @@ load_dotenv()
 # ── LLM Provider ──────────────────────────────────────────────────────────────
 
 LLM_PROVIDER: str = os.getenv("LLM_PROVIDER", "bedrock").lower()
+AGENT_ENGINE: str = os.getenv("AGENT_ENGINE", "legacy").lower()
 
 # AWS Bedrock
 AWS_ACCESS_KEY_ID: Optional[str] = os.getenv("AWS_ACCESS_KEY_ID")

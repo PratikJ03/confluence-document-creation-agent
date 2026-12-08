@@ -146,12 +146,30 @@ class ConfluenceDocumentOrchestrator:
         Creates Confluence page via MCP -> Retrieves URL -> Indexes final document in OpenSearch.
         """
         # Step 9 & 10: Create Confluence page through Atlassian MCP
-        publish_res = self.mcp.create_page(
-            title=topic,
-            content_markdown=document_markdown,
-            space_key=space,
-            parent_page_id=parent_page_id,
-        )
+        if config.AGENT_ENGINE == "langchain":
+            import json
+            from langchain_llm import get_chat_model
+            from mcp_tools import build_atlassian_tools, invoke_confirmed_tool_agent
+
+            confluence_tool = build_atlassian_tools(self.mcp)[0]
+            publish_res = invoke_confirmed_tool_agent(
+                get_chat_model(),
+                confluence_tool,
+                json.dumps({
+                    "title": topic,
+                    "content_markdown": document_markdown,
+                    "space_key": space,
+                    "parent_page_id": parent_page_id or "",
+                    "confirmed": True,
+                }),
+            )
+        else:
+            publish_res = self.mcp.create_page(
+                title=topic,
+                content_markdown=document_markdown,
+                space_key=space,
+                parent_page_id=parent_page_id,
+            )
 
         page_url = publish_res.get("url")
         page_id = publish_res.get("id")
@@ -200,14 +218,34 @@ class ConfluenceDocumentOrchestrator:
                 "errors": errors,
             }
 
-        res = self.mcp.create_jira_issue(
-            project_key=project_key,
-            summary=summary,
-            description=description,
-            issue_type=issue_type,
-            priority=priority,
-            labels=labels,
-        )
+        if config.AGENT_ENGINE == "langchain":
+            import json
+            from langchain_llm import get_chat_model
+            from mcp_tools import build_atlassian_tools, invoke_confirmed_tool_agent
+
+            jira_tool = build_atlassian_tools(self.mcp)[1]
+            res = invoke_confirmed_tool_agent(
+                get_chat_model(),
+                jira_tool,
+                json.dumps({
+                    "project_key": project_key,
+                    "summary": summary,
+                    "description": description,
+                    "issue_type": issue_type,
+                    "priority": priority,
+                    "labels": labels or [],
+                    "confirmed": True,
+                }),
+            )
+        else:
+            res = self.mcp.create_jira_issue(
+                project_key=project_key,
+                summary=summary,
+                description=description,
+                issue_type=issue_type,
+                priority=priority,
+                labels=labels,
+            )
         return {
             "success": True,
             "issue": res,

@@ -203,7 +203,18 @@ def generate_confluence_document(
     logger.info("Generating Confluence document using provider '%s' (model: %s)", provider, config.get_provider_model())
 
     try:
-        if provider == "bedrock":
+        if config.AGENT_ENGINE == "langchain":
+            from langchain_llm import generate_with_langchain
+
+            doc_text = generate_with_langchain(
+                topic=topic,
+                passages=passages,
+                size=size,
+                space_key=space_key,
+                system_prompt=CONFLUENCE_DOCUMENT_SYSTEM_PROMPT,
+                previous_draft=previous_draft,
+            )
+        elif provider == "bedrock":
             doc_text = _call_bedrock(CONFLUENCE_DOCUMENT_SYSTEM_PROMPT, user_prompt)
         elif provider == "google":
             doc_text = _call_google(CONFLUENCE_DOCUMENT_SYSTEM_PROMPT, user_prompt)

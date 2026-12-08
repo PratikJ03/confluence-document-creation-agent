@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import urllib.error
 import urllib.request
 from typing import Any, Dict, List, Optional
@@ -23,6 +24,53 @@ import config
 from auth_atlassian import AtlassianAuthManager
 
 logger = logging.getLogger(__name__)
+
+
+def _convert_mermaid_blocks_for_confluence(markdown: str) -> str:
+    """Convert Mermaid fences to Markdown tables Confluence renders reliably.
+
+    Streamlit renders Mermaid, but the Atlassian MCP markdown renderer treats
+    Mermaid fences as ordinary code blocks.  A simple left-to-right Mermaid
+    flow is therefore represented as a visible arrow table in the published
+    page instead of exposing the diagram source.
+    """
+    pattern = re.compile(r"```mermaid\s*\n(.*?)```", re.IGNORECASE | re.DOTALL)
+
+    def replace(match: re.Match[str]) -> str:
+        diagram = match.group(1).strip()
+        labels: dict[str, str] = {}
+        edges: list[tuple[str, str]] = []
+        for line in diagram.splitlines():
+            line = line.strip()
+            if not line or line.lower().startswith(("flowchart", "graph")):
+                continue
+            node_matches = re.findall(r"([A-Za-z0-9_]+)\s*\[([^]]+)\]", line)
+            for node_id, label in node_matches:
+                labels[node_id] = label.strip()
+            edge = re.search(
+                r"([A-Za-z0-9_]+)(?:\s*\[[^]]+\])?\s*--+>\s*([A-Za-z0-9_]+)",
+                line,
+            )
+            if edge:
+                edges.append((edge.group(1), edge.group(2)))
+
+        if not edges:
+            return "\n> Diagram source:\n> " + "\n> ".join(diagram.splitlines()) + "\n"
+
+        chain = [edges[0][0]]
+        for left, right in edges:
+            if chain[-1] == left:
+                chain.append(right)
+            elif right not in chain:
+                chain.extend([left, right])
+        cells: list[str] = []
+        for index, node_id in enumerate(chain):
+            cells.append(f"**{labels.get(node_id, node_id)}**")
+            if index < len(chain) - 1:
+                cells.append("→")
+        return "\n\n| " + " | ".join(cells) + " |\n| " + " | ".join(["---"] * len(cells)) + " |\n"
+
+    return pattern.sub(replace, markdown)
 
 
 class ConfluenceMCPClient:
@@ -283,6 +331,7 @@ class ConfluenceMCPClient:
 
         # Build the createConfluenceContent arguments
         # Key: body format is "markdown" (NOT html storage format)
+        confluence_markdown = _convert_mermaid_blocks_for_confluence(content_markdown)
         arguments: Dict[str, Any] = {
             "cloudId": cloud_id,
             "parent": parent_dest,
@@ -290,7 +339,7 @@ class ConfluenceMCPClient:
             "title": title.strip(),
             "body": {
                 "format": "markdown",
-                "value": content_markdown,
+                "value": confluence_markdown,
             },
         }
 
@@ -316,25 +365,40 @@ class ConfluenceMCPClient:
         # Extract page ID and URL from the MCP response
         content_data = self._extract_json_content(result)
 
+        data = content_data.get("data", {})
+        page = data.get("content", {}) if isinstance(data, dict) else {}
+        if not isinstance(page, dict):
+            page = {}
+
         page_id = (
-            content_data.get("data", {}).get("id")
+            page.get("id")
+            or data.get("id")
             or content_data.get("id")
             or content_data.get("pageId")
         )
         page_url = (
-            content_data.get("data", {}).get("url")
+            page.get("url")
+            or page.get("webUrl")
+            or data.get("url")
+            or data.get("webUrl")
             or content_data.get("url")
             or content_data.get("webUrl")
-            or content_data.get("data", {}).get("webUrl")
         )
+
+        # Atlassian may return a relative webUrl plus baseUrl.
+        if page_url and page_url.startswith("/"):
+            base_url = page.get("baseUrl") or data.get("baseUrl") or cloud_id
+            page_url = f"{str(base_url).rstrip('/')}{page_url}"
 
         if not page_url and page_id:
             page_url = f"{cloud_id}/wiki/spaces/{space_key}/pages/{page_id}"
 
-        if not page_id and not page_url:
+        if not page_id:
             logger.warning("MCP response did not contain page ID or URL: %s", result)
-            # Return what we have — the page may still have been created
-            page_url = f"{cloud_id}/wiki/spaces/{space_key}"
+            raise RuntimeError(
+                "Atlassian MCP returned success without a Confluence page ID. "
+                "The page was not confirmed as created; check the MCP response and logs."
+            )
 
         return {
             "id": page_id or "created",

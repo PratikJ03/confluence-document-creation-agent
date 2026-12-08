@@ -343,14 +343,19 @@ with tab2:
         with col_pub:
             if st.button("✅ Confirm & Publish to Confluence", type="primary", use_container_width=True):
                 with st.spinner("Publishing page through Atlassian MCP & indexing final doc in OpenSearch..."):
-                    res = orch.publish_confirmed_document(
-                        topic=preview["topic"],
-                        document_markdown=preview["document_markdown"],
-                        space=preview["space"],
-                        parent_page_id=preview.get("parent_page_id"),
-                    )
-                    st.session_state.published_result = res
-                    st.success("🎉 Page published successfully! Check Tab 3.")
+                    try:
+                        res = orch.publish_confirmed_document(
+                            topic=preview["topic"],
+                            document_markdown=preview["document_markdown"],
+                            space=preview["space"],
+                            parent_page_id=preview.get("parent_page_id"),
+                        )
+                    except Exception as exc:
+                        logger.exception("Confluence publish failed")
+                        st.error(f"❌ Confluence publish failed: {exc}")
+                    else:
+                        st.session_state.published_result = res
+                        st.success("🎉 Page published successfully! Check Tab 3.")
         with col_cancel:
             if st.button("❌ Discard Preview", use_container_width=False):
                 st.session_state.preview_data = None
