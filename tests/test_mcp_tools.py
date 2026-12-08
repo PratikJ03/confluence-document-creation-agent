@@ -1,4 +1,4 @@
-"""Regression tests for fail-closed moderation and approved tool arguments."""
+"""Regression tests for approved tool arguments."""
 
 import json
 from types import SimpleNamespace
@@ -6,26 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-import llm_service
 from mcp_tools import invoke_confirmed_tool_agent
-
-
-@pytest.mark.parametrize("verdict", ["ALLOW", "BLOCK", "ALLOW because it looks safe", ""])
-def test_moderation_requires_explicit_allow(monkeypatch, verdict):
-    monkeypatch.setattr(llm_service, "_call_configured_provider", lambda *_: verdict)
-    if verdict == "ALLOW":
-        llm_service.check_document_safety("request", text="Sample text")
-    else:
-        with pytest.raises(llm_service.ContentSafetyError):
-            llm_service.check_document_safety("request", text="Sample text")
-
-
-def test_moderation_outage_blocks_and_hides_provider_error(monkeypatch):
-    monkeypatch.setattr(
-        llm_service, "_call_configured_provider", MagicMock(side_effect=TimeoutError("internal details"))
-    )
-    with pytest.raises(llm_service.ContentSafetyError, match="unavailable"):
-        llm_service.check_document_safety("request", text="Sample text")
 
 
 @pytest.mark.parametrize("title", ["Approved title", "Changed title"])

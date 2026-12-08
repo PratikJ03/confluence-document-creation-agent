@@ -4,10 +4,10 @@ app.py — Streamlit UI for the Confluence Document Creation Agent.
 Workflow:
 1. User provides Topic, Source content notes, Size (short/medium/long), Confluence space, and parent page.
 2. User clicks "Generate & Preview Document".
-3. System runs OpenSearch indexing -> Bedrock generation -> Quality & citation validation.
+3. System prepares source passages, generates a draft, and checks length and citations.
 4. User inspects preview, word count, and citation metrics.
 5. User confirms creation.
-6. System publishes page to Confluence via Atlassian MCP and indexes final document in OpenSearch.
+6. System publishes page to Confluence via Atlassian MCP.
 7. Confluence URL is returned and displayed as a clickable link.
 """
 
@@ -19,7 +19,6 @@ import streamlit as st
 import config
 from auth_atlassian import AtlassianAuthManager
 from document_generator import ConfluenceDocumentOrchestrator
-from llm_service import ContentSafetyError
 from validators import DOCUMENT_SIZES
 
 logging.basicConfig(level=logging.INFO)
@@ -157,7 +156,6 @@ with st.sidebar:
 
     with st.expander("System details"):
         st.write(f"Model: {config.LLM_PROVIDER.upper()} · {config.get_provider_model()}")
-        st.write("OpenSearch: " + ("Connected" if orch.opensearch.is_live else "Local store"))
 
 
 # ── Main Content Area ─────────────────────────────────────────────────────────
@@ -218,8 +216,9 @@ with tab1:
                             space=space_input,
                             parent_page_id=parent_page_input or None,
                         )
-                    except ContentSafetyError as exc:
-                        st.warning(f"**Generation stopped.** {exc}")
+                    except Exception:
+                        logger.exception("Draft generation failed")
+                        st.error("Could not generate a draft. Please try again.")
                     else:
                         if not preview.get("success"):
                             st.error(f"❌ Error during {preview.get('stage')}:")
@@ -261,8 +260,6 @@ with tab2:
                     updated_preview = orch.regenerate_document_preview(
                         preview, feedback=feedback if revise else ""
                     )
-                except ContentSafetyError as exc:
-                    st.warning(f"**Draft update stopped.** {exc} Your previous draft is still available.")
                 except Exception:
                     logger.exception("Draft generation failed in preview")
                     st.error("Could not update the draft. Your current preview is still available.")
@@ -282,7 +279,7 @@ with tab2:
             for warning in q["warnings"]:
                 st.warning(warning)
             for p in preview["retrieved_passages"]:
-                st.caption(f"Source {p['id']} · Relevance {p.get('score', 1.0)}")
+                st.caption(f"Source {p['id']}")
                 st.text(p["content"])
 
         import hashlib
@@ -322,7 +319,7 @@ with tab2:
         col_pub, col_cancel = st.columns([1, 4])
         with col_pub:
             if st.button("✅ Confirm & Publish to Confluence", type="primary", use_container_width=True):
-                with st.spinner("Publishing page through Atlassian MCP & indexing final doc in OpenSearch..."):
+                with st.spinner("Publishing page to Confluence…"):
                     try:
                         res = orch.publish_confirmed_document(
                             topic=preview["topic"],
@@ -330,8 +327,6 @@ with tab2:
                             space=preview["space"],
                             parent_page_id=preview.get("parent_page_id"),
                         )
-                    except ContentSafetyError as exc:
-                        st.warning(f"**Publication stopped.** {exc}")
                     except Exception as exc:
                         logger.exception("Confluence publish failed")
                         st.error(f"❌ Confluence publish failed: {exc}")

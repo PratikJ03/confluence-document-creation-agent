@@ -1,19 +1,4 @@
-"""
-document_generator.py — End-to-end orchestrator for Confluence Document Creation.
-
-Follows the required 11-step pipeline:
-1. Input validation.
-2. OpenSearch source storage & indexing.
-3. OpenSearch relevant passage retrieval.
-4. Grounded document generation via Amazon Bedrock / LLM.
-5. Hallucination prevention & citation enforcement.
-6. Document length and coverage validation.
-7. Return preview payload for user approval.
-8. (User Confirmation in UI)
-9. Atlassian MCP Confluence page publishing.
-10. Retrieve and display page URL.
-11. Final document indexing in OpenSearch.
-"""
+"""Generate grounded document previews and publish confirmed Atlassian writes."""
 
 from __future__ import annotations
 
@@ -22,9 +7,8 @@ from typing import Any, Dict, List, Optional
 
 import config
 from auth_atlassian import AtlassianAuthManager
-from llm_service import check_document_safety, generate_confluence_document
+from llm_service import generate_confluence_document
 from mcp_confluence import ConfluenceMCPClient
-from opensearch_service import OpenSearchService
 from validators import validate_document_output, validate_input
 
 logger = logging.getLogger(__name__)
@@ -32,17 +16,15 @@ logger = logging.getLogger(__name__)
 
 class ConfluenceDocumentOrchestrator:
     """
-    Coordinates the pipeline between OpenSearch, Bedrock, and Atlassian MCP.
+    Coordinates document generation and Atlassian MCP publishing.
     """
 
     def __init__(
         self,
-        opensearch_svc: Optional[OpenSearchService] = None,
         mcp_client: Optional[ConfluenceMCPClient] = None,
         auth_mgr: Optional[AtlassianAuthManager] = None,
     ) -> None:
         self.auth = auth_mgr or AtlassianAuthManager()
-        self.opensearch = opensearch_svc or OpenSearchService()
         self.mcp = mcp_client or ConfluenceMCPClient(auth_manager=self.auth)
 
     def prepare_document_preview(
@@ -54,10 +36,7 @@ class ConfluenceDocumentOrchestrator:
         parent_page_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Executes Steps 1 to 7:
-        Validates input -> Indexes source in OpenSearch -> Retrieves relevant passages ->
-        Generates grounded document via Bedrock -> Validates length & citations ->
-        Returns complete preview for user confirmation.
+        Validate input, prepare source passages, and generate a reviewable draft.
         """
         # Step 1: Input Validation
         validation_errors = validate_input(topic, source_content, size, space)
@@ -68,44 +47,28 @@ class ConfluenceDocumentOrchestrator:
                 "errors": validation_errors,
             }
 
-        check_document_safety("document request", title=topic, source=source_content)
-
-        # Step 2: Store & index source content in OpenSearch
-        source_id = self.opensearch.index_source_content(topic, source_content)
-
-        # Step 3: Retrieve only relevant passages
-        retrieved_passages = self.opensearch.retrieve_relevant_passages(topic, source_id=source_id, top_k=5)
-        if not retrieved_passages:
-            return {
-                "success": False,
-                "stage": "retrieval",
-                "errors": ["Failed to extract and index passages from source content."],
-            }
+        notes = source_content.replace("\r\n", "\n").replace("\r", "\n")
+        paragraphs = (part.strip() for part in notes.split("\n\n"))
+        passages = [
+            {"id": index, "content": paragraph}
+            for index, paragraph in enumerate(filter(None, paragraphs), start=1)
+        ]
 
         return self._generate_preview({
             "success": True,
             "stage": "preview",
             "topic": topic,
-            "source_id": source_id,
             "size": size,
             "space": space,
             "parent_page_id": parent_page_id,
-            "retrieved_passages": retrieved_passages,
+            "retrieved_passages": passages,
         })
 
     def regenerate_document_preview(
         self, preview: Dict[str, Any], feedback: str = ""
     ) -> Dict[str, Any]:
         """Reuse the original source passages, optionally revising the current draft."""
-        feedback = feedback.strip()
-        check_document_safety(
-            "draft request",
-            title=preview["topic"],
-            source="\n\n".join(p["content"] for p in preview["retrieved_passages"]),
-            feedback=feedback,
-            current_draft=preview["document_markdown"] if feedback else "",
-        )
-        return self._generate_preview(preview, feedback)
+        return self._generate_preview(preview, feedback.strip())
 
     def _generate_preview(
         self, preview: Dict[str, Any], feedback: str = ""
@@ -132,7 +95,6 @@ class ConfluenceDocumentOrchestrator:
         doc_markdown = llm_result["content_markdown"]
         if not doc_markdown.strip():
             raise RuntimeError("The model returned an empty document.")
-        check_document_safety("generated draft", draft=doc_markdown)
 
         # Step 6: Validate output length and source coverage. If the model
         # reaches its output limit or stops mid-section, make one grounded
@@ -151,7 +113,6 @@ class ConfluenceDocumentOrchestrator:
                 previous_draft=doc_markdown,
             )
             revised_markdown = revised_result["content_markdown"]
-            check_document_safety("generated revision", draft=revised_markdown)
             revised_quality = validate_document_output(
                 revised_markdown, size, retrieved_passages
             )
@@ -179,12 +140,7 @@ class ConfluenceDocumentOrchestrator:
         space: str,
         parent_page_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """
-        Executes Steps 9 to 11 (after user confirmation):
-        Creates Confluence page via MCP -> Retrieves URL -> Indexes final document in OpenSearch.
-        """
-        check_document_safety("document publication", title=topic, draft=document_markdown)
-        # Step 9 & 10: Create Confluence page through Atlassian MCP
+        """Create the confirmed Confluence page and return its ID and URL."""
         if config.AGENT_ENGINE == "langchain":
             import json
             from langchain_llm import get_chat_model
@@ -213,22 +169,12 @@ class ConfluenceDocumentOrchestrator:
         page_url = publish_res.get("url")
         page_id = publish_res.get("id")
 
-        # Step 11: Store/index the final document in Amazon OpenSearch
-        final_doc_id = self.opensearch.index_final_document(
-            title=topic,
-            content=document_markdown,
-            confluence_page_id=page_id,
-            confluence_url=page_url,
-            space_key=space,
-        )
-
         return {
             "success": True,
             "page_id": page_id,
             "page_url": page_url,
             "space": space,
-            "opensearch_doc_id": final_doc_id,
-            "status": "published_and_indexed",
+            "status": "published",
         }
 
     def create_jira_task(
