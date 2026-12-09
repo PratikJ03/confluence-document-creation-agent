@@ -26,51 +26,102 @@ from auth_atlassian import AtlassianAuthManager
 logger = logging.getLogger(__name__)
 
 
-def _convert_mermaid_blocks_for_confluence(markdown: str) -> str:
-    """Convert Mermaid fences to Markdown tables Confluence renders reliably.
+def _diagram_table(headers: tuple[str, ...], rows: list[tuple[str, ...]]) -> str:
+    def escape_cell(value: str) -> str:
+        return re.sub(r"([\\|`*_\[\]<>~])", r"\\\1", value)
 
-    Streamlit renders Mermaid, but the Atlassian MCP markdown renderer treats
-    Mermaid fences as ordinary code blocks.  A simple left-to-right Mermaid
-    flow is therefore represented as a visible arrow table in the published
-    page instead of exposing the diagram source.
-    """
-    pattern = re.compile(r"```mermaid\s*\n(.*?)```", re.IGNORECASE | re.DOTALL)
+    lines = [headers, ("---",) * len(headers), *rows]
+    return "\n\n" + "\n".join(
+        "| " + " | ".join(map(escape_cell, line)) + " |" for line in lines
+    ) + "\n\n"
+
+
+def _sequence_table(lines: list[str]) -> str | None:
+    participants = {}
+    messages = []
+    for line in lines:
+        declaration = re.fullmatch(r"(?:participant|actor)\s+(\w+)(?:\s+as\s+(.+))?", line)
+        if declaration:
+            key, label = declaration.groups()
+            participants[key] = label or key
+            continue
+        message = re.fullmatch(r"(\w+)\s*(--?>>?)\s*[+-]?(\w+)\s*:\s*(.+)", line)
+        if not message:
+            return None
+        messages.append(message.groups())
+
+    rows = [
+        (str(step), participants.get(sender, sender), "⇢" if arrow.startswith("--") else "→",
+         participants.get(recipient, recipient), message)
+        for step, (sender, arrow, recipient, message) in enumerate(messages, 1)
+    ]
+    return _diagram_table(("Step", "From", "Arrow", "To", "Message"), rows) if rows else None
+
+
+_FLOW_NODE = r'(\w+)(?:\s*(?:\[([^\]]+)\]|\(([^()]+)\)|\{([^{}]+)\}))?'
+_FLOW_EDGE = re.compile(r'\s*(-->|-\.->|==>)\s*(?:\|([^|]+)\|\s*)?')
+
+
+def _flowchart_table(lines: list[str]) -> str | None:
+    labels = {}
+    edges = []
+    connected_nodes = set()
+    for line in lines:
+        parts = _FLOW_EDGE.split(line)
+        nodes = []
+        for part in parts[::3]:
+            node = re.fullmatch(_FLOW_NODE, part.strip())
+            if not node:
+                return None
+            key, *label_options = node.groups()
+            label = next((label for label in label_options if label), None)
+            if label:
+                labels[key] = label.strip().strip('"')
+            nodes.append(key)
+        for source, target, arrow, label in zip(nodes, nodes[1:], parts[1::3], parts[2::3]):
+            connected_nodes.update((source, target))
+            edges.append((source, target, arrow, label or ""))
+        if len(nodes) == 1:
+            labels.setdefault(nodes[0], nodes[0])
+
+    if not edges or labels.keys() - connected_nodes:
+        return None
+    rows = [
+        (labels.get(source, source), "⇢" if arrow == "-.->" else "→",
+         labels.get(target, target), label)
+        for source, target, arrow, label in edges
+    ]
+    return _diagram_table(("From", "Arrow", "To", "Condition"), rows)
+
+
+def _convert_mermaid_blocks_for_confluence(markdown: str) -> str:
+    """Publish supported Mermaid diagrams as tables within the MCP Markdown body."""
+    fences = re.compile(
+        r"^(?P<fence>`{3,}|~{3,})(?P<info>[^\r\n]*)\r?\n"
+        r"(?P<body>.*?)^(?P=fence)[ \t]*(?=\r?$|\n)",
+        re.MULTILINE | re.DOTALL,
+    )
 
     def replace(match: re.Match[str]) -> str:
-        diagram = match.group(1).strip()
-        labels: dict[str, str] = {}
-        edges: list[tuple[str, str]] = []
-        for line in diagram.splitlines():
-            line = line.strip()
-            if not line or line.lower().startswith(("flowchart", "graph")):
-                continue
-            node_matches = re.findall(r"([A-Za-z0-9_]+)\s*\[([^]]+)\]", line)
-            for node_id, label in node_matches:
-                labels[node_id] = label.strip()
-            edge = re.search(
-                r"([A-Za-z0-9_]+)(?:\s*\[[^]]+\])?\s*--+>\s*([A-Za-z0-9_]+)",
-                line,
-            )
-            if edge:
-                edges.append((edge.group(1), edge.group(2)))
+        if match["info"].strip().lower() != "mermaid":
+            return match[0]
+        lines = [
+            line.strip() for line in match["body"].splitlines()
+            if line.strip() and not line.lstrip().startswith("%%")
+        ]
+        if lines:
+            header, *body = lines
+            if header == "sequenceDiagram":
+                table = _sequence_table(body)
+                if table:
+                    return table
+            if re.fullmatch(r"(?:flowchart|graph)(?:\s+(?:TB|TD|BT|LR|RL))?", header):
+                table = _flowchart_table(body)
+                if table:
+                    return table
+        return "\n\n> This Mermaid diagram uses syntax that the publisher cannot convert. Source follows.\n\n" + match[0]
 
-        if not edges:
-            return "\n> Diagram source:\n> " + "\n> ".join(diagram.splitlines()) + "\n"
-
-        chain = [edges[0][0]]
-        for left, right in edges:
-            if chain[-1] == left:
-                chain.append(right)
-            elif right not in chain:
-                chain.extend([left, right])
-        cells: list[str] = []
-        for index, node_id in enumerate(chain):
-            cells.append(f"**{labels.get(node_id, node_id)}**")
-            if index < len(chain) - 1:
-                cells.append("→")
-        return "\n\n| " + " | ".join(cells) + " |\n| " + " | ".join(["---"] * len(cells)) + " |\n"
-
-    return pattern.sub(replace, markdown)
+    return fences.sub(replace, markdown)
 
 
 class ConfluenceMCPClient:
