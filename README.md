@@ -1,71 +1,43 @@
 # Confluence Document Creation Agent
 
-A Streamlit app that drafts technical documentation from your source notes, publishes approved pages to **Confluence**, and creates **Jira** issues. In the default LangChain mode, each write pauses for human approval before it runs through Atlassian MCP.
+The Streamlit frontend generates and reviews documents, then requests approval before creating Confluence pages or Jira issues. It communicates over HTTP with a separate backend. OAuth tokens and pending approvals stay in the backend process.
 
----
+## Run with Docker
 
-## Using the app
+Copy `.env.example` to `.env` and set your Bedrock and Atlassian configuration, including the OAuth redirect URI `http://localhost:8501`. Register that same redirect URI with Atlassian. Then run:
 
-1. **Document Specification.** Enter a title and source notes, choose a target length, and select **Generate & Preview Document**. The Confluence destination comes from the app configuration.
-2. **Review & Preview.** Use **Regenerate from scratch** to create a fresh draft or **Suggest changes** to revise it. **Quality & sources** shows citations, source passages, and word count. **Download** offers Markdown, plain text, and an MD5 checksum. When ready, select **Review Confluence action**, check the title and destination, then choose **Approve and send** or **Reject**. The page link appears in the same tab after publication.
-3. **Create Jira Task.** Enter the project key, title, and issue details, then select **Review Jira action**. Check the summary, project, issue type, priority, and labels before approving. The issue link appears after creation.
-
-The sidebar shows the Atlassian connection status and model information under **System details**.
-
-## Architecture
-
-The app validates the request, splits the supplied notes into numbered passages in memory, and sends them to the configured model. It checks draft length and citations. Regeneration and revision reuse the same passages. Review the draft before publishing.
-
-LangChain requests the write using a short reference to the saved payload. Its human-in-the-loop workflow pauses before calling the MCP tool. The review screen shows the destination and key details, with the Confluence body or Jira description available in an expandable preview. Approval sends the exact saved payload through LangChain’s MCP adapter. Rejection discards the pending write.
-
-Streamlit renders Mermaid diagrams in the draft preview. For Confluence publishing, supported flowcharts become tables that preserve connections and decision labels, and supported sequence diagrams become ordered message tables with participant notes. Unsupported Mermaid syntax is preserved as source with a notice.
-
----
-
-## 🚀 Getting Started
-
-### 1. Prerequisites & Virtual Environment
-From your powershell terminal:
 ```powershell
-cd "I:\AI agent\Document_Creation_agent"
-# You can use the existing virtual environment or create one:
-..\book-ai-agent\venv\Scripts\pip install -r requirements.txt
+docker compose up --build
 ```
 
-### 2. Environment Variables
-Copy `.env.example` to `.env` and configure your credentials:
-```powershell
-cp .env.example .env
-```
-Key settings:
-- `LLM_PROVIDER=bedrock` (default)
-- `BEDROCK_MODEL_ID` selects the Bedrock model. See `.env.example` for a sample value.
-- `AGENT_ENGINE=langchain` is the default. Set `AGENT_ENGINE=legacy` to use the direct publishing flow.
-- `ATLASSIAN_MCP_URL=https://mcp.atlassian.com/v2/mcp`
+Open http://localhost:8501. The API listens at http://localhost:8080 and its health endpoint is `/health`. Both ports are bound to localhost by Compose. To stop the services, run `docker compose down`.
 
-### 3. Running with Docker (Recommended)
+## Run locally
 
-Build and launch the container with Docker Compose:
-```powershell
-cd "I:\AI agent\Document_Creation_agent"
-docker compose up --build -d
-```
-Access the application at: **`http://localhost:8501`**
+Install `requirements.txt` and `requirements-api.txt` in a Python environment and configure `.env`. Start these commands in separate terminals:
 
-To stop the container:
 ```powershell
-docker compose down
+python -m uvicorn backend:app --host 127.0.0.1 --port 8080
 ```
 
-### 4. Running Locally (Without Docker)
 ```powershell
-cd "I:\AI agent\Document_Creation_agent"
-..\book-ai-agent\venv\Scripts\streamlit run app.py
+streamlit run frontend.py --server.port 8501
 ```
 
-### 5. Running the Automated Tests
+The frontend reads `BACKEND_URL`, defaulting to `http://localhost:8080`. It does not need the backend's credentials or Python modules. The backend uses in-memory sessions and pending approvals; restarting it signs users out and discards pending actions. Sessions expire after eight hours of inactivity and OAuth transactions after ten minutes. Run one backend worker; sessions are not shared between processes. The API is intended for a trusted local deployment; add an authentication and network security layer before exposing it remotely.
+
+## Reusing Atlassian authentication and writes
+
+`auth_atlassian.py` provides `AtlassianAuthSettings` and `AtlassianAuthManager`. Pass explicit MCP URL, redirect URI, site URL, email and cloud ID to the settings object and construct the manager with `settings=settings` and `auto_load_saved=False`. Call `generate_browser_oauth_url()` and, after verifying the returned state, `complete_browser_oauth_exchange(code, session_data)`. Keep the PKCE session data server-side and consume it only once. The module requires `atlassian-mcp-auth` for OAuth.
+
+`langchain_atlassian.py` provides `prepare_atlassian_write`. Pass a LangChain chat model, an object implementing `get_auth_header()`, a supported tool name, its arguments, `mcp_url`, and `enabled=True`. It returns a pending action. Display `pending.action` for review, then call `await pending.decide(approved=True)` or `await pending.decide(approved=False)` exactly once. The file uses LangChain's MCP adapter and LangGraph; install the LangChain and MCP dependencies from `requirements.txt`.
+
+The original `app.py` and legacy integrations remain as rollback/reference material during the phased migration. Docker runs `frontend.py`, not `app.py`. Provider and legacy-engine cleanup is planned for Phase 2.
+
+## Tests
+
 ```powershell
-cd "I:\AI agent\Document_Creation_agent"
-..\book-ai-agent\venv\Scripts\pytest tests
+docker compose run --rm backend python -m pytest -q -p no:cacheprovider
 ```
 
+Automated tests mock external systems; real Bedrock generation and Atlassian OAuth/publishing require configured credentials and a live account.

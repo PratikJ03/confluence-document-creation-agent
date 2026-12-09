@@ -21,8 +21,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Optional
 
-import config
-
 logger = logging.getLogger(__name__)
 
 # Scopes required for Confluence document generation, page search, and publishing
@@ -81,13 +79,37 @@ class AtlassianSession:
         return f"{self.access_token[:4]}...{self.access_token[-4:]}"
 
 
+@dataclass(frozen=True)
+class AtlassianAuthSettings:
+    """Configuration needed to authenticate an Atlassian MCP connection."""
+
+    mcp_url: str
+    redirect_uri: str
+    site_url: str = ""
+    user_email: str = ""
+    cloud_id: Optional[str] = None
+
+    @classmethod
+    def from_app_config(cls) -> "AtlassianAuthSettings":
+        import config
+
+        return cls(
+            mcp_url=config.ATLASSIAN_MCP_URL,
+            redirect_uri=config.ATLASSIAN_OAUTH_REDIRECT_URI,
+            site_url=config.ATLASSIAN_SITE_URL,
+            user_email=config.ATLASSIAN_USER_EMAIL or "",
+            cloud_id=config.ATLASSIAN_CLOUD_ID,
+        )
+
+
 class AtlassianAuthManager:
     """
     Manages OAuth 2.1 authentication flow and token lifecycles for Atlassian MCP.
     Automatically detects tokens saved by `atlassian-mcp-auth login`.
     """
 
-    def __init__(self, auto_load_saved: bool = True) -> None:
+    def __init__(self, auto_load_saved: bool = True, *, settings: Optional[AtlassianAuthSettings] = None) -> None:
+        self.settings = settings or AtlassianAuthSettings.from_app_config()
         self.state: AuthState = AuthState.DISCONNECTED
         self.session: Optional[AtlassianSession] = None
         self._last_error: Optional[str] = None
@@ -183,7 +205,7 @@ class AtlassianAuthManager:
                         access_token,
                         refresh_token,
                         tokens.get("expires_at", 0),
-                        config.ATLASSIAN_CLOUD_ID,
+                        self.settings.cloud_id,
                     )
                     return True
         except Exception as exc:
@@ -192,12 +214,12 @@ class AtlassianAuthManager:
 
     def _set_loaded_session(self, access_token: str, refresh_token: Optional[str], expires_at: Any, cloud_id: Optional[str]) -> None:
         """Install a token loaded from either supported local token store."""
-        user_email = config.ATLASSIAN_USER_EMAIL or ""
+        user_email = self.settings.user_email
         self.session = AtlassianSession(
             user_email=user_email,
             account_id=None,
-            cloud_id=cloud_id or config.ATLASSIAN_CLOUD_ID,
-            site_url=config.ATLASSIAN_SITE_URL,
+            cloud_id=cloud_id or self.settings.cloud_id,
+            site_url=self.settings.site_url,
             access_token=access_token,
             refresh_token=refresh_token,
             expires_at=float(expires_at or 0.0),
@@ -308,10 +330,10 @@ class AtlassianAuthManager:
         """
         from atlassian_mcp_auth import AtlassianMcpAuth
 
-        r_uri = redirect_uri or config.ATLASSIAN_OAUTH_REDIRECT_URI
+        r_uri = redirect_uri or self.settings.redirect_uri
         auth_client = AtlassianMcpAuth(
-            mcp_url=config.ATLASSIAN_MCP_URL,
-            mcp_resource_url=config.ATLASSIAN_MCP_URL,
+            mcp_url=self.settings.mcp_url,
+            mcp_resource_url=self.settings.mcp_url,
         )
         session = await auth_client.begin_authorization(r_uri)
         return {
@@ -339,24 +361,24 @@ class AtlassianAuthManager:
             code_verifier=session_data.get("code_verifier", ""),
             client_id=session_data.get("client_id", ""),
             client_secret=session_data.get("client_secret") or None,
-            redirect_uri=session_data.get("redirect_uri", config.ATLASSIAN_OAUTH_REDIRECT_URI),
+            redirect_uri=session_data.get("redirect_uri", self.settings.redirect_uri),
             token_endpoint=session_data.get("token_endpoint", "https://auth.atlassian.com/oauth/token"),
             resource=session_data.get("resource", "https://mcp.atlassian.com/v2/mcp"),
             scopes=session_data.get("scopes", ""),
         )
 
         auth_client = AtlassianMcpAuth(
-            mcp_url=config.ATLASSIAN_MCP_URL,
-            mcp_resource_url=config.ATLASSIAN_MCP_URL,
+            mcp_url=self.settings.mcp_url,
+            mcp_resource_url=self.settings.mcp_url,
         )
         token_record = await auth_client.exchange_code(code, auth_session)
 
         # Update in-memory session
         self.session = AtlassianSession(
-            user_email=config.ATLASSIAN_USER_EMAIL or "authenticated_user",
-            account_id=token_record.cloud_id or config.ATLASSIAN_CLOUD_ID,
-            cloud_id=token_record.cloud_id or config.ATLASSIAN_CLOUD_ID,
-            site_url=config.ATLASSIAN_SITE_URL,
+            user_email=self.settings.user_email or "authenticated_user",
+            account_id=token_record.cloud_id or self.settings.cloud_id,
+            cloud_id=token_record.cloud_id or self.settings.cloud_id,
+            site_url=self.settings.site_url,
             access_token=token_record.access_token,
             refresh_token=token_record.refresh_token,
             expires_at=token_record.expires_at or 0.0,

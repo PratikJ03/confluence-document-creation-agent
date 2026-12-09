@@ -7,9 +7,26 @@ from copy import deepcopy
 from typing import Any
 from uuid import uuid4
 
-import config
-from auth_atlassian import AtlassianAuthManager
-from mcp_confluence import ConfluenceMCPClient
+from typing import Protocol
+
+
+class AtlassianAuth(Protocol):
+    """Provide the current bearer authorization header for an Atlassian session."""
+
+    def get_auth_header(self) -> dict[str, str]: ...
+
+
+def _has_json_object(content: list) -> bool:
+    """Check whether an MCP text block already contains structured output."""
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        try:
+            if isinstance(json.loads(block.get("text", "")), dict):
+                return True
+        except (TypeError, json.JSONDecodeError):
+            continue
+    return False
 
 _WRITE_TOOLS = {"createConfluenceContent", "createJiraIssue"}
 
@@ -18,7 +35,7 @@ class PendingAtlassianWrite:
     """Hold one interrupted agent run for review in the same app process."""
 
     def __init__(self, agent: Any, run_config: dict, tool_name: str, arguments: dict,
-                 auth: AtlassianAuthManager, authorization: str):
+                 auth: AtlassianAuth, authorization: str):
         self._agent = agent
         self._run_config = run_config
         self._tool_name = tool_name
@@ -66,15 +83,20 @@ class PendingAtlassianWrite:
             content = message.content_blocks
         if isinstance(message.artifact, dict):
             structured = message.artifact.get("structured_content")
-            if isinstance(structured, dict) and not ConfluenceMCPClient._extract_json_content({"content": content}):
+            if isinstance(structured, dict) and not _has_json_object(content):
                 content = [{"type": "text", "text": json.dumps(structured)}]
         return {"content": content}
 
 
 async def prepare_atlassian_write(
-    *, model: Any, auth: AtlassianAuthManager, tool_name: str, arguments: dict
+    *, model: Any, auth: AtlassianAuth, tool_name: str, arguments: dict,
+    mcp_url: str | None = None, enabled: bool | None = None,
 ) -> PendingAtlassianWrite:
     """Discover one Atlassian tool and stop the agent at its approval interrupt."""
+    if mcp_url is None or enabled is None:
+        import config
+        mcp_url = mcp_url if mcp_url is not None else config.ATLASSIAN_MCP_URL
+        enabled = enabled if enabled is not None else config.ATLASSIAN_MCP_ENABLED
     from fastmcp import Client
     from langchain.agents import create_agent
     from langchain.agents.middleware import HumanInTheLoopMiddleware
@@ -83,7 +105,7 @@ async def prepare_atlassian_write(
     from langchain.mcp import MCPAdapter
     from langgraph.checkpoint.memory import InMemorySaver
 
-    if tool_name not in _WRITE_TOOLS or not config.ATLASSIAN_MCP_ENABLED:
+    if tool_name not in _WRITE_TOOLS or not enabled:
         raise ValueError("This Atlassian write is unavailable.")
 
     authorization = auth.get_auth_header()["Authorization"]
@@ -93,7 +115,7 @@ async def prepare_atlassian_write(
 
     approved_arguments = deepcopy(arguments)
     action_ref = uuid4().hex[:12]
-    async with MCPAdapter(Client(config.ATLASSIAN_MCP_URL, auth=token)) as adapter:
+    async with MCPAdapter(Client(mcp_url, auth=token)) as adapter:
         tools = [tool for tool in await adapter.list_tools() if tool.name == tool_name]
         if len(tools) != 1:
             raise RuntimeError("The requested Atlassian tool could not be discovered.")

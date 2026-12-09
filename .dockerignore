@@ -9,6 +9,7 @@ __pycache__/
 *$py.class
 *.so
 .pytest_cache/
+.package-cache/
 .coverage
 htmlcov/
 venv/
