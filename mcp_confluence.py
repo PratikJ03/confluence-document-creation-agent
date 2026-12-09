@@ -45,13 +45,22 @@ def _sequence_table(lines: list[str]) -> str | None:
             key, label = declaration.groups()
             participants[key] = label or key
             continue
+        note = re.fullmatch(
+            r"Note\s+(?:over|left of|right of)\s+(\w+(?:\s*,\s*\w+)*)\s*:\s*(.+)",
+            line, re.IGNORECASE,
+        )
+        if note:
+            actors, description = note.groups()
+            messages.append((actors, "", "", description))
+            continue
         message = re.fullmatch(r"(\w+)\s*(--?>>?)\s*[+-]?(\w+)\s*:\s*(.+)", line)
         if not message:
             return None
         messages.append(message.groups())
 
     rows = [
-        (str(step), participants.get(sender, sender), "⇢" if arrow.startswith("--") else "→",
+        (str(step), ", ".join(participants.get(actor.strip(), actor.strip()) for actor in sender.split(",")),
+         ("⇢" if arrow.startswith("--") else "→") if arrow else "Note",
          participants.get(recipient, recipient), message)
         for step, (sender, arrow, recipient, message) in enumerate(messages, 1)
     ]
@@ -59,7 +68,9 @@ def _sequence_table(lines: list[str]) -> str | None:
 
 
 _FLOW_NODE = r'(\w+)(?:\s*(?:\[([^\]]+)\]|\(([^()]+)\)|\{([^{}]+)\}))?'
-_FLOW_EDGE = re.compile(r'\s*(-->|-\.->|==>)\s*(?:\|([^|]+)\|\s*)?')
+_FLOW_EDGE = re.compile(
+    r'\s*(-->|-\.->|==>)\s*(?:\|([^|]+)\|\s*)?|\s*--\s+([^\[\]{}\r\n]+?)\s+-->\s*'
+)
 
 
 def _flowchart_table(lines: list[str]) -> str | None:
@@ -69,7 +80,7 @@ def _flowchart_table(lines: list[str]) -> str | None:
     for line in lines:
         parts = _FLOW_EDGE.split(line)
         nodes = []
-        for part in parts[::3]:
+        for part in parts[::4]:
             node = re.fullmatch(_FLOW_NODE, part.strip())
             if not node:
                 return None
@@ -78,9 +89,11 @@ def _flowchart_table(lines: list[str]) -> str | None:
             if label:
                 labels[key] = label.strip().strip('"')
             nodes.append(key)
-        for source, target, arrow, label in zip(nodes, nodes[1:], parts[1::3], parts[2::3]):
+        for source, target, arrow, pipe_label, inline_label in zip(
+            nodes, nodes[1:], parts[1::4], parts[2::4], parts[3::4]
+        ):
             connected_nodes.update((source, target))
-            edges.append((source, target, arrow, label or ""))
+            edges.append((source, target, arrow or "-->", (pipe_label or inline_label or "").strip().strip('"')))
         if len(nodes) == 1:
             labels.setdefault(nodes[0], nodes[0])
 
@@ -325,6 +338,40 @@ class ConfluenceMCPClient:
 
     # ── Confluence Page Creation ──────────────────────────────────────────────
 
+    @staticmethod
+    def page_arguments(title: str, content_markdown: str, parent_page_id: Optional[str] = None) -> dict:
+        # cloudId = the Atlassian site URL (proven working pattern)
+        cloud_id = config.ATLASSIAN_SITE_URL
+
+        # Build parent destination
+        # Uses numeric spaceId (e.g. "65679"), NOT space key
+        if parent_page_id:
+            parent_dest: Dict[str, Any] = {"parentContentId": str(parent_page_id)}
+        else:
+            # Use the configured numeric space ID
+            space_id = config.ATLASSIAN_DEFAULT_SPACE_ID
+            if not space_id:
+                raise RuntimeError(
+                    "ATLASSIAN_DEFAULT_SPACE_ID is not configured. "
+                    "Set the numeric Confluence space ID in .env."
+                )
+            parent_dest = {"spaceId": str(space_id)}
+
+        # Build the createConfluenceContent arguments
+        # Key: body format is "markdown" (NOT html storage format)
+        confluence_markdown = _convert_mermaid_blocks_for_confluence(content_markdown)
+        arguments: Dict[str, Any] = {
+            "cloudId": cloud_id,
+            "parent": parent_dest,
+            "contentType": "page",
+            "title": title.strip(),
+            "body": {
+                "format": "markdown",
+                "value": confluence_markdown,
+            },
+        }
+        return arguments
+
     def create_page(
         self,
         title: str,
@@ -363,36 +410,9 @@ class ConfluenceMCPClient:
                 "Atlassian is not authenticated. Connect a valid OAuth session before publishing."
             )
 
-        # cloudId = the Atlassian site URL (proven working pattern)
-        cloud_id = config.ATLASSIAN_SITE_URL
-
-        # Build parent destination
-        # Uses numeric spaceId (e.g. "65679"), NOT space key
-        if parent_page_id:
-            parent_dest: Dict[str, Any] = {"parentContentId": str(parent_page_id)}
-        else:
-            # Use the configured numeric space ID
-            space_id = config.ATLASSIAN_DEFAULT_SPACE_ID
-            if not space_id:
-                raise RuntimeError(
-                    "ATLASSIAN_DEFAULT_SPACE_ID is not configured. "
-                    "Set the numeric Confluence space ID in .env."
-                )
-            parent_dest = {"spaceId": str(space_id)}
-
-        # Build the createConfluenceContent arguments
-        # Key: body format is "markdown" (NOT html storage format)
-        confluence_markdown = _convert_mermaid_blocks_for_confluence(content_markdown)
-        arguments: Dict[str, Any] = {
-            "cloudId": cloud_id,
-            "parent": parent_dest,
-            "contentType": "page",
-            "title": title.strip(),
-            "body": {
-                "format": "markdown",
-                "value": confluence_markdown,
-            },
-        }
+        arguments = self.page_arguments(title, content_markdown, parent_page_id)
+        cloud_id = arguments["cloudId"]
+        parent_dest = arguments["parent"]
 
         logger.info(
             "Creating Confluence page '%s' in space ID %s via MCP (cloudId=%s)",
@@ -413,8 +433,11 @@ class ConfluenceMCPClient:
                 ) from exc
             raise RuntimeError(f"Confluence page creation failed: {exc}") from exc
 
-        # Extract page ID and URL from the MCP response
-        content_data = self._extract_json_content(result)
+        return self.page_result(result, title, space_key, cloud_id)
+
+    @staticmethod
+    def page_result(result: dict, title: str, space_key: str, cloud_id: str) -> dict:
+        content_data = ConfluenceMCPClient._extract_json_content(result)
 
         data = content_data.get("data", {})
         page = data.get("content", {}) if isinstance(data, dict) else {}
@@ -461,6 +484,23 @@ class ConfluenceMCPClient:
 
     # ── Jira Issue Operations ──────────────────────────────────────────────────
 
+    @staticmethod
+    def jira_arguments(project_key, summary, description, issue_type, priority, labels) -> dict:
+        cloud_id = config.ATLASSIAN_SITE_URL
+
+        arguments: Dict[str, Any] = {
+            "cloudId": cloud_id,
+            "projectKey": project_key.strip().upper(),
+            "summary": summary.strip(),
+            "issueType": issue_type,
+            "description": description or "",
+            "contentFormat": "markdown",
+            "priority": priority,
+        }
+        if labels:
+            arguments["labels"] = [l.strip() for l in labels if l.strip()]
+        return arguments
+
     def create_jira_issue(
         self,
         project_key: str,
@@ -496,19 +536,7 @@ class ConfluenceMCPClient:
                 "Atlassian is not authenticated. Connect a valid OAuth session before creating Jira issues."
             )
 
-        cloud_id = config.ATLASSIAN_SITE_URL
-
-        arguments: Dict[str, Any] = {
-            "cloudId": cloud_id,
-            "projectKey": project_key.strip().upper(),
-            "summary": summary.strip(),
-            "issueType": issue_type,
-            "description": description or "",
-            "contentFormat": "markdown",
-            "priority": priority,
-        }
-        if labels:
-            arguments["labels"] = [l.strip() for l in labels if l.strip()]
+        arguments = self.jira_arguments(project_key, summary, description, issue_type, priority, labels)
 
         logger.info(
             "Creating Jira issue in project '%s' (%s: '%s') via MCP",
@@ -528,7 +556,12 @@ class ConfluenceMCPClient:
                 ) from exc
             raise RuntimeError(f"Jira issue creation failed: {exc}") from exc
 
-        content_data = self._extract_json_content(result)
+        return self.jira_result(result, arguments)
+
+    @staticmethod
+    def jira_result(result: dict, arguments: dict) -> dict:
+        cloud_id = arguments["cloudId"]
+        content_data = ConfluenceMCPClient._extract_json_content(result)
 
         issue_key = (
             content_data.get("data", {}).get("key")
@@ -550,10 +583,10 @@ class ConfluenceMCPClient:
 
         return {
             "key": issue_key or "created",
-            "summary": summary,
-            "project_key": project_key,
-            "issue_type": issue_type,
-            "priority": priority,
+            "summary": arguments["summary"],
+            "project_key": arguments["projectKey"],
+            "issue_type": arguments["issueType"],
+            "priority": arguments["priority"],
             "url": issue_url,
             "status": "created",
         }

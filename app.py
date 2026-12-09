@@ -13,16 +13,67 @@ Workflow:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import streamlit as st
 
 import config
 from auth_atlassian import AtlassianAuthManager
 from document_generator import ConfluenceDocumentOrchestrator
-from validators import DOCUMENT_SIZES
+from langchain_atlassian import prepare_atlassian_write
+from langchain_llm import get_chat_model
+from validators import DOCUMENT_SIZES, validate_jira_input
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+def prepare_write(key, auth, tool_name, arguments):
+    st.session_state.pop(key, None)
+    st.session_state[key] = asyncio.run(prepare_atlassian_write(
+        model=get_chat_model(), auth=auth, tool_name=tool_name, arguments=arguments,
+    ))
+
+
+def review_write(key, *, space=None):
+    pending = st.session_state.get(key)
+    if pending is None:
+        return None
+
+    action = pending.action
+    args = action["args"]
+    if action["name"] == "createConfluenceContent":
+        st.subheader("Review Confluence page")
+        st.text(args["title"])
+        st.caption(f"Space · {space}  |  Site · {args['cloudId']}")
+        if parent := args.get("parent", {}).get("parentContentId"):
+            st.caption(f"Parent page ID · {parent}")
+        with st.expander("Preview what will be published"):
+            st.markdown(args["body"]["value"])
+    else:
+        st.subheader("Review Jira issue")
+        st.text(args["summary"])
+        st.caption(f"{args['projectKey']} · {args['issueType']} · {args['priority']}")
+        st.caption(f"Site · {args['cloudId']}")
+        if labels := args.get("labels"):
+            st.text("Labels · " + ", ".join(labels))
+        if description := args.get("description"):
+            with st.expander("Preview issue description"):
+                st.markdown(description)
+    approve, reject, _ = st.columns([2, 1, 5])
+    approved = approve.button("Approve and send", key=f"{key}_approve", type="primary")
+    rejected = reject.button("Reject", key=f"{key}_reject")
+    if not (approved or rejected):
+        return None
+
+    st.session_state.pop(key, None)
+    with st.spinner("Sending approved action…" if approved else "Discarding action…"):
+        result = asyncio.run(pending.decide(approved=approved))
+    if rejected:
+        st.info("Action rejected.")
+        return None
+    return action["args"], result
+
 
 st.set_page_config(
     page_title="Confluence Document Creation Agent",
@@ -125,6 +176,8 @@ with st.sidebar:
         if auth_status.get("user_email"):
             st.caption(auth_status["user_email"])
         if st.button("🚪 Disconnect Atlassian", key="btn_logout", use_container_width=True):
+            st.session_state.pop("pending_confluence", None)
+            st.session_state.pop("pending_jira", None)
             auth_mgr.logout()
             st.rerun()
     else:
@@ -226,6 +279,7 @@ with tab1:
                                 st.write(f"- {err}")
                         else:
                             st.session_state.preview_data = preview
+                            st.session_state.pop("pending_confluence", None)
                             st.session_state.published_result = None
                             st.success("Draft ready. Open Review & Preview.")
 
@@ -266,6 +320,7 @@ with tab2:
                 else:
                     preview = updated_preview
                     st.session_state.preview_data = preview
+                    st.session_state.pop("pending_confluence", None)
                     st.session_state.published_result = None
                     st.success("Draft revised." if revise else "Fresh draft generated.")
 
@@ -318,25 +373,56 @@ with tab2:
 
         col_pub, col_cancel = st.columns([1, 4])
         with col_pub:
-            if st.button("✅ Confirm & Publish to Confluence", type="primary", use_container_width=True):
-                with st.spinner("Publishing page to Confluence…"):
+            publish_label = (
+                "Review Confluence action" if config.AGENT_ENGINE == "langchain"
+                else "✅ Confirm & Publish to Confluence"
+            )
+            if st.button(publish_label, type="primary", use_container_width=True):
+                status = (
+                    "Preparing Confluence review…" if config.AGENT_ENGINE == "langchain"
+                    else "Publishing page to Confluence…"
+                )
+                with st.spinner(status):
                     try:
-                        res = orch.publish_confirmed_document(
-                            topic=preview["topic"],
-                            document_markdown=preview["document_markdown"],
-                            space=preview["space"],
-                            parent_page_id=preview.get("parent_page_id"),
-                        )
+                        if config.AGENT_ENGINE == "langchain":
+                            arguments = orch.mcp.page_arguments(
+                                preview["topic"], preview["document_markdown"], preview.get("parent_page_id")
+                            )
+                            prepare_write("pending_confluence", orch.auth, "createConfluenceContent", arguments)
+                            res = None
+                        else:
+                            res = orch.publish_confirmed_document(
+                                topic=preview["topic"],
+                                document_markdown=preview["document_markdown"],
+                                space=preview["space"],
+                                parent_page_id=preview.get("parent_page_id"),
+                            )
                     except Exception as exc:
                         logger.exception("Confluence publish failed")
                         st.error(f"❌ Confluence publish failed: {exc}")
                     else:
-                        st.session_state.published_result = res
+                        if res:
+                            st.session_state.published_result = res
         with col_cancel:
             if st.button("❌ Discard Preview", use_container_width=False):
                 st.session_state.preview_data = None
+                st.session_state.pop("pending_confluence", None)
                 st.rerun()
 
+        if config.AGENT_ENGINE == "langchain":
+            try:
+                reviewed = review_write("pending_confluence", space=preview["space"])
+                if reviewed:
+                    arguments, result = reviewed
+                    page = orch.mcp.page_result(
+                        result, arguments["title"], preview["space"], arguments["cloudId"]
+                    )
+                    st.session_state.published_result = {
+                        "space": preview["space"], "page_id": page["id"], "page_url": page["url"],
+                    }
+            except Exception:
+                logger.exception("Could not confirm Confluence result")
+                st.error("Could not confirm the publish result. Check Confluence before retrying.")
 
     pub = st.session_state.published_result
     if pub:
@@ -391,14 +477,31 @@ with tab3:
                 help="e.g. compliance, backend, urgent",
             )
 
-        submit_jira = st.form_submit_button("🚀 Submit to Jira Board", type="primary", use_container_width=True)
+        jira_button = "Review Jira action" if config.AGENT_ENGINE == "langchain" else "🚀 Submit to Jira Board"
+        submit_jira = st.form_submit_button(jira_button, type="primary", use_container_width=True)
 
         if submit_jira:
+            st.session_state.pop("pending_jira", None)
             if not jira_summary.strip() or not jira_project.strip():
                 st.error("Please provide both a task title and Jira project key.")
             else:
                 labels_list = [l.strip() for l in jira_labels_str.split(",") if l.strip()]
-                with st.spinner("Submitting task to Jira via Atlassian MCP..."):
+                if config.AGENT_ENGINE == "langchain":
+                    errors = validate_jira_input(jira_project, jira_summary, jira_issue_type, jira_description)
+                    if errors:
+                        for error in errors:
+                            st.error(error)
+                    else:
+                        arguments = orch.mcp.jira_arguments(
+                            jira_project, jira_summary, jira_description, jira_issue_type, jira_priority, labels_list
+                        )
+                        try:
+                            with st.spinner("Preparing Jira review…"):
+                                prepare_write("pending_jira", orch.auth, "createJiraIssue", arguments)
+                        except Exception:
+                            logger.exception("Could not prepare Jira action")
+                            st.error("Could not prepare the Jira action. Check your Atlassian connection.")
+                else:
                     jira_res = orch.create_jira_task(
                         project_key=jira_project,
                         summary=jira_summary,
@@ -415,6 +518,19 @@ with tab3:
                     else:
                         st.session_state.jira_created_result = jira_res["issue"]
                         st.success(f"🎉 Jira issue **{jira_res['issue']['key']}** successfully created!")
+
+    if config.AGENT_ENGINE == "langchain":
+        try:
+            reviewed = review_write("pending_jira")
+            if reviewed:
+                arguments, result = reviewed
+                issue = orch.mcp.jira_result(result, arguments)
+                if issue["key"] == "created":
+                    raise RuntimeError("Jira did not return a confirmed issue key.")
+                st.session_state.jira_created_result = issue
+        except Exception:
+            logger.exception("Could not confirm Jira result")
+            st.error("Could not confirm the Jira result. Check Jira before retrying.")
 
     # Display Jira Result Card if available
     jira_created = st.session_state.jira_created_result

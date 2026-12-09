@@ -94,6 +94,7 @@ def test_regenerate_and_revise_use_original_sources(monkeypatch):
 
 
 def test_publish_confirmed_document(monkeypatch):
+    monkeypatch.setattr("config.AGENT_ENGINE", "legacy")
     orch = ConfluenceDocumentOrchestrator()
     # Enable mock pages in MCP client
     orch.mcp.set_mock_pages([])

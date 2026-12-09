@@ -38,7 +38,7 @@ cp .env.example .env
 Key settings:
 - `LLM_PROVIDER=bedrock` (default)
 - `BEDROCK_MODEL_ID` selects the Bedrock model. See `.env.example` for a sample value.
-- `AGENT_ENGINE=langchain` enables LangChain generation and tool calling. The default is `legacy`.
+- `AGENT_ENGINE=langchain` is the default. Select **Review Confluence action** or **Review Jira action**, check the pending action, and select **Approve and send** or **Reject**. Set `AGENT_ENGINE=legacy` to use the direct publishing flow.
 - `ATLASSIAN_MCP_URL=https://mcp.atlassian.com/v2/mcp`
 
 ### 3. Running with Docker (Recommended)

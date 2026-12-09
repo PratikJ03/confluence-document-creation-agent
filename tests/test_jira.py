@@ -46,7 +46,8 @@ def test_validate_jira_input_invalid_issue_type():
     assert any("Invalid issue type" in e for e in errors)
 
 
-def test_create_jira_task_mock_flow():
+def test_create_jira_task_mock_flow(monkeypatch):
+    monkeypatch.setattr("config.AGENT_ENGINE", "legacy")
     orch = ConfluenceDocumentOrchestrator()
     orch.mcp.set_mock_pages([])
 
