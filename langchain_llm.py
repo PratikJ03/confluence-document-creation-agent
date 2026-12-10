@@ -29,60 +29,22 @@ def _passages_xml(passages: List[Dict[str, Any]]) -> str:
 
 
 def get_chat_model():
-    """Create the configured LangChain chat model lazily."""
-    provider = config.LLM_PROVIDER
-    if provider == "bedrock":
-        from langchain_aws import ChatBedrockConverse
+    """Create the Bedrock chat model used by document and agent workflows."""
+    from langchain_aws import ChatBedrockConverse
 
-        kwargs = {
-            "model": config.BEDROCK_MODEL_ID,
-            "region_name": config.AWS_REGION,
-            "max_tokens": config.BEDROCK_MAX_TOKENS,
-        }
-        if config.AWS_ACCESS_KEY_ID and config.AWS_SECRET_ACCESS_KEY:
-            kwargs.update(
-                aws_access_key_id=config.AWS_ACCESS_KEY_ID,
-                aws_secret_access_key=config.AWS_SECRET_ACCESS_KEY,
-            )
-            if config.AWS_SESSION_TOKEN:
-                kwargs["aws_session_token"] = config.AWS_SESSION_TOKEN
-        return ChatBedrockConverse(**kwargs)
-    if provider == "openai":
-        from langchain_openai import ChatOpenAI
-
-        if not config.OPENAI_API_KEY:
-            raise RuntimeError("OPENAI_API_KEY is not set.")
-        return ChatOpenAI(
-            model=config.OPENAI_MODEL,
-            api_key=config.OPENAI_API_KEY,
-            timeout=config.LLM_TIMEOUT_SECONDS,
-            max_tokens=config.MAX_OUTPUT_TOKENS,
-            temperature=0.2,
+    kwargs = {
+        "model": config.BEDROCK_MODEL_ID,
+        "region_name": config.AWS_REGION,
+        "max_tokens": config.BEDROCK_MAX_TOKENS,
+    }
+    if config.AWS_ACCESS_KEY_ID and config.AWS_SECRET_ACCESS_KEY:
+        kwargs.update(
+            aws_access_key_id=config.AWS_ACCESS_KEY_ID,
+            aws_secret_access_key=config.AWS_SECRET_ACCESS_KEY,
         )
-    if provider == "anthropic":
-        from langchain_anthropic import ChatAnthropic
-
-        if not config.ANTHROPIC_API_KEY:
-            raise RuntimeError("ANTHROPIC_API_KEY is not set.")
-        return ChatAnthropic(
-            model=config.ANTHROPIC_MODEL,
-            api_key=config.ANTHROPIC_API_KEY,
-            timeout=config.LLM_TIMEOUT_SECONDS,
-            max_tokens=config.MAX_OUTPUT_TOKENS,
-        )
-    if provider == "google":
-        from langchain_google_genai import ChatGoogleGenerativeAI
-
-        if not config.GOOGLE_API_KEY:
-            raise RuntimeError("GOOGLE_API_KEY is not set.")
-        return ChatGoogleGenerativeAI(
-            model=config.GOOGLE_MODEL,
-            google_api_key=config.GOOGLE_API_KEY,
-            timeout=config.LLM_TIMEOUT_SECONDS,
-            max_output_tokens=config.MAX_OUTPUT_TOKENS,
-            temperature=0.2,
-        )
-    raise RuntimeError(f"Unknown LLM provider '{provider}'.")
+        if config.AWS_SESSION_TOKEN:
+            kwargs["aws_session_token"] = config.AWS_SESSION_TOKEN
+    return ChatBedrockConverse(**kwargs)
 
 
 def generate_with_langchain(

@@ -7,12 +7,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-COPY requirements.txt Pipfile Pipfile.lock ./
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
-COPY requirements-api.txt ./
+COPY requirements.txt ./
 ARG PIP_FIND_LINKS
 ARG PIP_TRUSTED_HOST
+ARG PIP_NO_INDEX
+RUN pip install --no-cache-dir --timeout 120 -r requirements.txt
+COPY requirements-api.txt ./
 RUN pip install --no-cache-dir --timeout 120 -r requirements-api.txt
 COPY . .
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app

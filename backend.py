@@ -98,7 +98,7 @@ def create_session():
 
 @app.get("/settings")
 def settings():
-    return {"space": config.CONFLUENCE_DEFAULT_SPACE, "model": config.get_provider_model()}
+    return {"space": config.CONFLUENCE_DEFAULT_SPACE, "model": config.BEDROCK_MODEL_ID}
 
 
 @app.get("/auth/status")

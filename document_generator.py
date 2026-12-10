@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
-import config
 from auth_atlassian import AtlassianAuthManager
 from llm_service import generate_confluence_document
-from mcp_confluence import ConfluenceMCPClient
+from atlassian_payloads import AtlassianPayloads
 from validators import validate_document_output, validate_input
 
 logger = logging.getLogger(__name__)
@@ -21,11 +20,11 @@ class ConfluenceDocumentOrchestrator:
 
     def __init__(
         self,
-        mcp_client: Optional[ConfluenceMCPClient] = None,
+        mcp_client: Optional[AtlassianPayloads] = None,
         auth_mgr: Optional[AtlassianAuthManager] = None,
     ) -> None:
         self.auth = auth_mgr or AtlassianAuthManager()
-        self.mcp = mcp_client or ConfluenceMCPClient(auth_manager=self.auth)
+        self.mcp = mcp_client or AtlassianPayloads()
 
     def prepare_document_preview(
         self,
@@ -132,108 +131,4 @@ class ConfluenceDocumentOrchestrator:
             "provider": llm_result.get("provider"),
             "model": llm_result.get("model"),
         }
-
-    def publish_confirmed_document(
-        self,
-        topic: str,
-        document_markdown: str,
-        space: str,
-        parent_page_id: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """Create the confirmed Confluence page and return its ID and URL."""
-        if config.AGENT_ENGINE == "langchain":
-            import json
-            from langchain_llm import get_chat_model
-            from mcp_tools import build_atlassian_tools, invoke_confirmed_tool_agent
-
-            confluence_tool = build_atlassian_tools(self.mcp)[0]
-            publish_res = invoke_confirmed_tool_agent(
-                get_chat_model(),
-                confluence_tool,
-                json.dumps({
-                    "title": topic,
-                    "content_markdown": document_markdown,
-                    "space_key": space,
-                    "parent_page_id": parent_page_id or "",
-                    "confirmed": True,
-                }),
-            )
-        else:
-            publish_res = self.mcp.create_page(
-                title=topic,
-                content_markdown=document_markdown,
-                space_key=space,
-                parent_page_id=parent_page_id,
-            )
-
-        page_url = publish_res.get("url")
-        page_id = publish_res.get("id")
-
-        return {
-            "success": True,
-            "page_id": page_id,
-            "page_url": page_url,
-            "space": space,
-            "status": "published",
-        }
-
-    def create_jira_task(
-        self,
-        project_key: str,
-        summary: str,
-        description: str,
-        issue_type: str = "Task",
-        priority: str = "Medium",
-        labels: Optional[List[str]] = None,
-    ) -> Dict[str, Any]:
-        """
-        Validate inputs and publish a new Jira issue via Atlassian MCP.
-        """
-        from validators import validate_jira_input
-
-        errors = validate_jira_input(
-            project_key=project_key,
-            summary=summary,
-            issue_type=issue_type,
-            description=description,
-        )
-        if errors:
-            return {
-                "success": False,
-                "errors": errors,
-            }
-
-        if config.AGENT_ENGINE == "langchain":
-            import json
-            from langchain_llm import get_chat_model
-            from mcp_tools import build_atlassian_tools, invoke_confirmed_tool_agent
-
-            jira_tool = build_atlassian_tools(self.mcp)[1]
-            res = invoke_confirmed_tool_agent(
-                get_chat_model(),
-                jira_tool,
-                json.dumps({
-                    "project_key": project_key,
-                    "summary": summary,
-                    "description": description,
-                    "issue_type": issue_type,
-                    "priority": priority,
-                    "labels": labels or [],
-                    "confirmed": True,
-                }),
-            )
-        else:
-            res = self.mcp.create_jira_issue(
-                project_key=project_key,
-                summary=summary,
-                description=description,
-                issue_type=issue_type,
-                priority=priority,
-                labels=labels,
-            )
-        return {
-            "success": True,
-            "issue": res,
-        }
-
 

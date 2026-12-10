@@ -91,21 +91,3 @@ def test_regenerate_and_revise_use_original_sources(monkeypatch):
     assert fresh["document_markdown"] == revised["document_markdown"] == "Updated draft [Source 1]."
     assert preview["document_markdown"] == "Original draft"
     assert not mcp.method_calls
-
-
-def test_publish_confirmed_document(monkeypatch):
-    monkeypatch.setattr("config.AGENT_ENGINE", "legacy")
-    orch = ConfluenceDocumentOrchestrator()
-    # Enable mock pages in MCP client
-    orch.mcp.set_mock_pages([])
-
-    result = orch.publish_confirmed_document(
-        topic="Disaster Recovery Strategy",
-        document_markdown="# Document text",
-        space="DEV",
-    )
-
-    assert result["success"] is True
-    assert result["status"] == "published"
-    assert "https://" in result["page_url"]
-    assert result["page_id"]

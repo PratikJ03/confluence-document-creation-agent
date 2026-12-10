@@ -32,7 +32,7 @@ The frontend reads `BACKEND_URL`, defaulting to `http://localhost:8080`. It does
 
 `langchain_atlassian.py` provides `prepare_atlassian_write`. Pass a LangChain chat model, an object implementing `get_auth_header()`, a supported tool name, its arguments, `mcp_url`, and `enabled=True`. It returns a pending action. Display `pending.action` for review, then call `await pending.decide(approved=True)` or `await pending.decide(approved=False)` exactly once. The file uses LangChain's MCP adapter and LangGraph; install the LangChain and MCP dependencies from `requirements.txt`.
 
-The original `app.py` and legacy integrations remain as rollback/reference material during the phased migration. Docker runs `frontend.py`, not `app.py`. Provider and legacy-engine cleanup is planned for Phase 2.
+Document generation and approval-gated writes use LangChain with Amazon Bedrock. The frontend has its own dependencies in `requirements-frontend.txt`; the backend uses `requirements.txt` and `requirements-api.txt`.
 
 ## Tests
 

@@ -1,6 +1,4 @@
-from unittest.mock import Mock
-
-from mcp_confluence import ConfluenceMCPClient, _convert_mermaid_blocks_for_confluence
+from atlassian_payloads import AtlassianPayloads, _convert_mermaid_blocks_for_confluence
 
 
 def test_publish_converts_sequence_and_branched_flowchart(monkeypatch):
@@ -24,17 +22,8 @@ flowchart LR
 ```
 
 After"""
-    client = ConfluenceMCPClient(auth_manager=Mock(is_authenticated=True))
     monkeypatch.setattr("config.ATLASSIAN_DEFAULT_SPACE_ID", "123")
-    call_tool = Mock(return_value={
-        "content": [{"type": "text", "text": '{"data":{"content":{"id":"456"}}}'}],
-    })
-    monkeypatch.setattr(client, "call_tool", call_tool)
-    result = client.create_page("Example", source, "DEV")
-
-    assert result["id"] == "456"
-    tool_name, arguments = call_tool.call_args.args
-    assert tool_name == "createConfluenceContent"
+    arguments = AtlassianPayloads.page_arguments("Example", source)
     assert arguments["body"]["format"] == "markdown"
     published = arguments["body"]["value"]
     assert "| 1 | Document Creator | → | Confluence API | Create page request |" in published

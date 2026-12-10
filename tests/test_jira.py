@@ -44,27 +44,3 @@ def test_validate_jira_input_invalid_issue_type():
         issue_type="SuperTask",
     )
     assert any("Invalid issue type" in e for e in errors)
-
-
-def test_create_jira_task_mock_flow(monkeypatch):
-    monkeypatch.setattr("config.AGENT_ENGINE", "legacy")
-    orch = ConfluenceDocumentOrchestrator()
-    orch.mcp.set_mock_pages([])
-
-    result = orch.create_jira_task(
-        project_key="KAN",
-        summary="Setup CloudWatch Alarm for S3 Purge",
-        description="## Tasks\n- [ ] Configure alert threshold",
-        issue_type="Task",
-        priority="High",
-        labels=["devops", "monitoring"],
-    )
-
-    assert result["success"] is True
-    assert "issue" in result
-    issue = result["issue"]
-    assert issue["project_key"] == "KAN"
-    assert issue["issue_type"] == "Task"
-    assert "KAN-" in issue["key"]
-    assert "url" in issue
-
