@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
-from typing import Any
+from typing import Any, Protocol
 from uuid import uuid4
-
-from typing import Protocol
-
 
 class AtlassianAuth(Protocol):
     """Provide the current bearer authorization header for an Atlassian session."""

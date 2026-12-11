@@ -54,6 +54,7 @@ credentials.json
 
 # Testing & coverage
 .pytest_cache/
+.wheelhouse/
 .coverage
 htmlcov/
 

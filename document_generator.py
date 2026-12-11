@@ -1,13 +1,11 @@
-"""Generate grounded document previews and publish confirmed Atlassian writes."""
+"""Generate and validate grounded document previews."""
 
 from __future__ import annotations
 
 import logging
 from typing import Any, Dict, Optional
 
-from auth_atlassian import AtlassianAuthManager
 from llm_service import generate_confluence_document
-from atlassian_payloads import AtlassianPayloads
 from validators import validate_document_output, validate_input
 
 logger = logging.getLogger(__name__)
@@ -15,16 +13,8 @@ logger = logging.getLogger(__name__)
 
 class ConfluenceDocumentOrchestrator:
     """
-    Coordinates document generation and Atlassian MCP publishing.
+    Coordinates document generation and quality checks.
     """
-
-    def __init__(
-        self,
-        mcp_client: Optional[AtlassianPayloads] = None,
-        auth_mgr: Optional[AtlassianAuthManager] = None,
-    ) -> None:
-        self.auth = auth_mgr or AtlassianAuthManager()
-        self.mcp = mcp_client or AtlassianPayloads()
 
     def prepare_document_preview(
         self,

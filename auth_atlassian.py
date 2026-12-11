@@ -15,7 +15,6 @@ import logging
 import json
 import os
 import sqlite3
-import tempfile
 import time
 from dataclasses import dataclass, field
 from enum import Enum
@@ -115,46 +114,6 @@ class AtlassianAuthManager:
         self._last_error: Optional[str] = None
         if auto_load_saved:
             self._load_saved_oauth_token()
-
-    @staticmethod
-    def _pending_oauth_path() -> str:
-        return os.path.join(tempfile.gettempdir(), "document_creation_agent_oauth.json")
-
-    def save_pending_oauth(self, session_data: Dict[str, Any]) -> None:
-        """Persist short-lived PKCE state across a Streamlit redirect."""
-        state = session_data.get("state")
-        if not state:
-            raise ValueError("OAuth session is missing state.")
-        path = self._pending_oauth_path()
-        records: Dict[str, Any] = {}
-        try:
-            if os.path.isfile(path):
-                with open(path, "r", encoding="utf-8") as handle:
-                    records = json.load(handle)
-        except (OSError, json.JSONDecodeError):
-            records = {}
-        now = time.time()
-        records = {key: value for key, value in records.items() if float(value.get("created_at", 0)) > now - 600}
-        records[state] = {"created_at": now, "session": session_data}
-        temp_path = f"{path}.{os.getpid()}.tmp"
-        with open(temp_path, "w", encoding="utf-8") as handle:
-            json.dump(records, handle)
-        os.replace(temp_path, path)
-
-    def load_pending_oauth(self, state: str) -> Optional[Dict[str, Any]]:
-        """Load and consume a pending PKCE transaction by OAuth state."""
-        path = self._pending_oauth_path()
-        try:
-            with open(path, "r", encoding="utf-8") as handle:
-                records = json.load(handle)
-            record = records.pop(state, None)
-            with open(path, "w", encoding="utf-8") as handle:
-                json.dump(records, handle)
-            if record and float(record.get("created_at", 0)) > time.time() - 600:
-                return record.get("session")
-        except (OSError, json.JSONDecodeError, TypeError, ValueError):
-            return None
-        return None
 
     def _load_saved_oauth_token(self) -> bool:
         """

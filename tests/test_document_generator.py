@@ -3,7 +3,6 @@ tests/test_document_generator.py — Tests for the Confluence Document Orchestra
 """
 
 from unittest.mock import MagicMock
-from auth_atlassian import AtlassianAuthManager
 from document_generator import ConfluenceDocumentOrchestrator
 
 
@@ -50,11 +49,7 @@ def test_prepare_document_preview_flow(monkeypatch):
 
 
 def test_regenerate_and_revise_use_original_sources(monkeypatch):
-    mcp = MagicMock()
-    orch = ConfluenceDocumentOrchestrator(
-        mcp_client=mcp,
-        auth_mgr=AtlassianAuthManager(auto_load_saved=False),
-    )
+    orch = ConfluenceDocumentOrchestrator()
     passages = [{"id": 1, "content": "Reference text"}]
     preview = {
         "topic": "Test document",
@@ -90,4 +85,3 @@ def test_regenerate_and_revise_use_original_sources(monkeypatch):
     )
     assert fresh["document_markdown"] == revised["document_markdown"] == "Updated draft [Source 1]."
     assert preview["document_markdown"] == "Original draft"
-    assert not mcp.method_calls

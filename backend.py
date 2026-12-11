@@ -10,6 +10,7 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 import config
+from atlassian_payloads import AtlassianPayloads
 from auth_atlassian import AtlassianAuthManager
 from document_generator import ConfluenceDocumentOrchestrator
 from langchain_atlassian import prepare_atlassian_write
@@ -23,12 +24,9 @@ app = FastAPI(title="Document creation API")
 class Session:
     # Do not automatically load the machine's token into every user session.
     auth: AtlassianAuthManager = field(default_factory=lambda: AtlassianAuthManager(auto_load_saved=False))
+    orchestrator: ConfluenceDocumentOrchestrator = field(default_factory=ConfluenceDocumentOrchestrator)
     pending: dict[str, Any] = field(default_factory=dict)
     touched: float = field(default_factory=time.monotonic)
-
-    @property
-    def orchestrator(self):
-        return ConfluenceDocumentOrchestrator(auth_mgr=self.auth)
 
 
 sessions: dict[str, Session] = {}
@@ -162,7 +160,7 @@ async def prepare(session: Session, name: str, arguments: dict):
 async def prepare_page(body: PageRequest, x_session: str | None = Header(default=None)):
     session = session_for(x_session)
     preview = body.preview
-    args = session.orchestrator.mcp.page_arguments(preview["topic"], preview["document_markdown"], config.CONFLUENCE_PARENT_PAGE_ID)
+    args = AtlassianPayloads.page_arguments(preview["topic"], preview["document_markdown"], config.CONFLUENCE_PARENT_PAGE_ID)
     return await prepare(session, "createConfluenceContent", args)
 
 
@@ -172,7 +170,7 @@ async def prepare_jira(body: JiraRequest, x_session: str | None = Header(default
     errors = validate_jira_input(body.project_key, body.summary, body.issue_type, body.description)
     if errors:
         raise HTTPException(422, "; ".join(errors))
-    args = session.orchestrator.mcp.jira_arguments(body.project_key, body.summary, body.description, body.issue_type, body.priority, body.labels)
+    args = AtlassianPayloads.jira_arguments(body.project_key, body.summary, body.description, body.issue_type, body.priority, body.labels)
     return await prepare(session, "createJiraIssue", args)
 
 
@@ -187,11 +185,10 @@ async def decide(identifier: str, body: DecisionRequest, x_session: str | None =
     if result is None:
         return {"result": None}
     args = action["args"]
-    mcp = session.orchestrator.mcp
     if action["name"] == "createConfluenceContent":
-        parsed = mcp.page_result(result, args["title"], config.CONFLUENCE_DEFAULT_SPACE, args["cloudId"])
+        parsed = AtlassianPayloads.page_result(result, args["title"], config.CONFLUENCE_DEFAULT_SPACE, args["cloudId"])
     else:
-        parsed = mcp.jira_result(result, args)
+        parsed = AtlassianPayloads.jira_result(result, args)
         if parsed["key"] == "created":
             raise HTTPException(502, "Jira did not return a confirmed issue key; check Jira before retrying.")
     return {"result": parsed}

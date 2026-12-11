@@ -2,9 +2,6 @@
 tests/test_jira.py — Unit tests for Jira task creation and validation.
 """
 
-from unittest.mock import MagicMock
-import pytest
-from document_generator import ConfluenceDocumentOrchestrator
 from validators import validate_jira_input
 
 

@@ -6,13 +6,10 @@ is kept compatible with the existing orchestration layer.
 
 from __future__ import annotations
 
-import logging
 from typing import Any, Dict, List
 
 import config
 from validators import DOCUMENT_SIZES
-
-logger = logging.getLogger(__name__)
 
 
 def _sanitize_source_text(text: str) -> str:

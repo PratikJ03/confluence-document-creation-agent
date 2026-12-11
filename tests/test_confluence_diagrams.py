@@ -1,4 +1,5 @@
 from atlassian_payloads import AtlassianPayloads, _convert_mermaid_blocks_for_confluence
+import pytest
 
 
 def test_publish_converts_sequence_and_branched_flowchart(monkeypatch):
@@ -23,6 +24,7 @@ flowchart LR
 
 After"""
     monkeypatch.setattr("config.ATLASSIAN_DEFAULT_SPACE_ID", "123")
+    monkeypatch.setattr("config.ATLASSIAN_SITE_URL", "https://example.atlassian.net")
     arguments = AtlassianPayloads.page_arguments("Example", source)
     assert arguments["body"]["format"] == "markdown"
     published = arguments["body"]["value"]
@@ -44,3 +46,11 @@ def test_unsupported_diagram_preserves_source_and_ordinary_code():
     assert "cannot convert" in published
     assert diagram in published
     assert code in published
+
+
+def test_atlassian_actions_require_a_configured_site(monkeypatch):
+    monkeypatch.setattr("config.ATLASSIAN_SITE_URL", "")
+    with pytest.raises(RuntimeError, match="ATLASSIAN_SITE_URL"):
+        AtlassianPayloads.page_arguments("Title", "Draft")
+    with pytest.raises(RuntimeError, match="ATLASSIAN_SITE_URL"):
+        AtlassianPayloads.jira_arguments("KEY", "Title", "", "Task", "Medium", [])

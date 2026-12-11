@@ -4,7 +4,7 @@ The Streamlit frontend generates and reviews documents, then requests approval b
 
 ## Run with Docker
 
-Copy `.env.example` to `.env` and set your Bedrock and Atlassian configuration, including the OAuth redirect URI `http://localhost:8501`. Register that same redirect URI with Atlassian. Then run:
+Copy `.env.example` to `.env`. Configure your AWS region, Bedrock model and credentials or IAM role. Set `ATLASSIAN_SITE_URL`, the numeric `ATLASSIAN_DEFAULT_SPACE_ID`, and `CONFLUENCE_DEFAULT_SPACE`. Configure the OAuth redirect URI as `http://localhost:8501` and register the same URI with Atlassian. Then run:
 
 ```powershell
 docker compose up --build
@@ -14,7 +14,7 @@ Open http://localhost:8501. The API listens at http://localhost:8080 and its hea
 
 ## Run locally
 
-Install `requirements.txt` and `requirements-api.txt` in a Python environment and configure `.env`. Start these commands in separate terminals:
+Install `requirements.txt`, `requirements-api.txt`, and `requirements-frontend.txt` in a Python environment and configure `.env`. Start these commands in separate terminals:
 
 ```powershell
 python -m uvicorn backend:app --host 127.0.0.1 --port 8080
@@ -28,16 +28,52 @@ The frontend reads `BACKEND_URL`, defaulting to `http://localhost:8080`. It does
 
 ## Reusing Atlassian authentication and writes
 
-`auth_atlassian.py` provides `AtlassianAuthSettings` and `AtlassianAuthManager`. Pass explicit MCP URL, redirect URI, site URL, email and cloud ID to the settings object and construct the manager with `settings=settings` and `auto_load_saved=False`. Call `generate_browser_oauth_url()` and, after verifying the returned state, `complete_browser_oauth_exchange(code, session_data)`. Keep the PKCE session data server-side and consume it only once. The module requires `atlassian-mcp-auth` for OAuth.
+Copy `auth_atlassian.py` and install `atlassian-mcp-auth` to use the OAuth manager in another application:
 
-`langchain_atlassian.py` provides `prepare_atlassian_write`. Pass a LangChain chat model, an object implementing `get_auth_header()`, a supported tool name, its arguments, `mcp_url`, and `enabled=True`. It returns a pending action. Display `pending.action` for review, then call `await pending.decide(approved=True)` or `await pending.decide(approved=False)` exactly once. The file uses LangChain's MCP adapter and LangGraph; install the LangChain and MCP dependencies from `requirements.txt`.
+```python
+from auth_atlassian import AtlassianAuthManager, AtlassianAuthSettings
+
+settings = AtlassianAuthSettings(
+    mcp_url="https://mcp.atlassian.com/v2/mcp",
+    redirect_uri="http://localhost:8501",
+    site_url="https://your-site.atlassian.net",
+)
+auth = AtlassianAuthManager(auto_load_saved=False, settings=settings)
+transaction = await auth.generate_browser_oauth_url()
+# Store transaction securely on the server and send transaction["auth_url"] to the browser.
+# In your callback, verify and consume the matching transaction by state exactly once:
+await auth.complete_browser_oauth_exchange(code, transaction)
+```
+
+The application must implement the callback, verify the state, protect the server-side PKCE data, and enforce an expiry. The example's `code` and `transaction` are values provided by that callback. This application implements those responsibilities in `backend.py`.
+
+Copy `langchain_atlassian.py` and install the LangChain, LangGraph, and MCP dependencies from `requirements.txt`. Supply your own chat model and authenticated manager:
+
+```python
+from langchain_atlassian import prepare_atlassian_write
+
+pending = await prepare_atlassian_write(
+    model=model, auth=auth, tool_name="createJiraIssue", arguments=arguments,
+    mcp_url=settings.mcp_url, enabled=True,
+)
+action_for_review = pending.action
+# After the user has reviewed action_for_review, resume exactly once:
+result = await pending.decide(approved=user_approved)
+```
+
+The `model`, `auth`, `settings`, `arguments`, and `user_approved` values come from your application. Supply the required arguments for the Atlassian tool and display the exact pending action before recording the user's decision. Rejection does not send the write.
 
 Document generation and approval-gated writes use LangChain with Amazon Bedrock. The frontend has its own dependencies in `requirements-frontend.txt`; the backend uses `requirements.txt` and `requirements-api.txt`.
 
 ## Tests
 
+Install the application and test dependencies into a test environment, then run:
+
 ```powershell
-docker compose run --rm backend python -m pytest -q -p no:cacheprovider
+python -m pip install -r requirements.txt -r requirements-api.txt -r requirements-frontend.txt -r requirements-test.txt
+python -m pytest -q -p no:cacheprovider
 ```
+
+The runtime backend image does not include the frontend or test dependencies.
 
 Automated tests mock external systems; real Bedrock generation and Atlassian OAuth/publishing require configured credentials and a live account.

@@ -150,6 +150,8 @@ class AtlassianPayloads:
     def page_arguments(title: str, content_markdown: str, parent_page_id: Optional[str] = None) -> dict:
         # cloudId = the Atlassian site URL (proven working pattern)
         cloud_id = config.ATLASSIAN_SITE_URL
+        if not cloud_id:
+            raise RuntimeError("ATLASSIAN_SITE_URL is not configured.")
 
         # Build parent destination
         # Uses numeric spaceId (e.g. "65679"), NOT space key
@@ -232,6 +234,8 @@ class AtlassianPayloads:
     @staticmethod
     def jira_arguments(project_key, summary, description, issue_type, priority, labels) -> dict:
         cloud_id = config.ATLASSIAN_SITE_URL
+        if not cloud_id:
+            raise RuntimeError("ATLASSIAN_SITE_URL is not configured.")
 
         arguments: Dict[str, Any] = {
             "cloudId": cloud_id,
