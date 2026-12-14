@@ -5,8 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, Optional
 
-from llm_service import generate_confluence_document
-from validators import validate_document_output, validate_input
+from integrations.llm.llm_service import generate_confluence_document
+from backend.validators import validate_document_output, validate_input
 
 logger = logging.getLogger(__name__)
 

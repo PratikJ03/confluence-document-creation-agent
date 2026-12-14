@@ -2,7 +2,7 @@
 tests/test_jira.py — Unit tests for Jira task creation and validation.
 """
 
-from validators import validate_jira_input
+from backend.validators import validate_jira_input
 
 
 def test_validate_jira_input_valid():

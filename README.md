@@ -2,6 +2,31 @@
 
 The Streamlit frontend generates and reviews documents, then requests approval before creating Confluence pages or Jira issues. It communicates over HTTP with a separate backend. OAuth tokens and pending approvals stay in the backend process.
 
+## Project layout
+
+```text
+backend/
+    api.py                  # HTTP endpoints, sessions, OAuth callback handling
+    config.py               # Environment configuration
+    document_generator.py   # Document generation workflow
+    validators.py           # Input and document validation
+integrations/
+    llm/
+        langchain_llm.py     # Bedrock chat model and generation prompts
+        llm_service.py       # Document generation interface
+    atlassian/
+        auth_atlassian.py    # OAuth manager and authentication settings
+        langchain_atlassian.py  # Approval-gated MCP writes
+        atlassian_payloads.py  # Confluence and Jira payload conversion
+frontend.py                 # Independent Streamlit HTTP client
+tests/                     # API, integration, validation, and UI tests
+```
+
+Run commands from the repository root. In this project, import integrations through
+`integrations.llm` or `integrations.atlassian`. The standalone examples below assume
+the specified file has been copied into your own application; pass explicit settings
+to avoid loading this project's backend configuration.
+
 ## Run with Docker
 
 Copy `.env.example` to `.env`. Configure your AWS region, Bedrock model and credentials or IAM role. Set `ATLASSIAN_SITE_URL`, the numeric `ATLASSIAN_DEFAULT_SPACE_ID`, and `CONFLUENCE_DEFAULT_SPACE`. Configure the OAuth redirect URI as `http://localhost:8501` and register the same URI with Atlassian. Then run:
@@ -17,7 +42,7 @@ Open http://localhost:8501. The API listens at http://localhost:8080 and its hea
 Install `requirements.txt`, `requirements-api.txt`, and `requirements-frontend.txt` in a Python environment and configure `.env`. Start these commands in separate terminals:
 
 ```powershell
-python -m uvicorn backend:app --host 127.0.0.1 --port 8080
+python -m uvicorn backend.api:app --host 127.0.0.1 --port 8080
 ```
 
 ```powershell
@@ -28,7 +53,7 @@ The frontend reads `BACKEND_URL`, defaulting to `http://localhost:8080`. It does
 
 ## Reusing Atlassian authentication and writes
 
-Copy `auth_atlassian.py` and install `atlassian-mcp-auth` to use the OAuth manager in another application:
+Copy `integrations/atlassian/auth_atlassian.py` and install `atlassian-mcp-auth` to use the OAuth manager in another application:
 
 ```python
 from auth_atlassian import AtlassianAuthManager, AtlassianAuthSettings
@@ -45,9 +70,9 @@ transaction = await auth.generate_browser_oauth_url()
 await auth.complete_browser_oauth_exchange(code, transaction)
 ```
 
-The application must implement the callback, verify the state, protect the server-side PKCE data, and enforce an expiry. The example's `code` and `transaction` are values provided by that callback. This application implements those responsibilities in `backend.py`.
+The application must implement the callback, verify the state, protect the server-side PKCE data, and enforce an expiry. The example's `code` and `transaction` are values provided by that callback. This application implements those responsibilities in `backend/api.py`.
 
-Copy `langchain_atlassian.py` and install the LangChain, LangGraph, and MCP dependencies from `requirements.txt`. Supply your own chat model and authenticated manager:
+Copy `integrations/atlassian/langchain_atlassian.py` and install the LangChain, LangGraph, and MCP dependencies from `requirements.txt`. Supply your own chat model and authenticated manager:
 
 ```python
 from langchain_atlassian import prepare_atlassian_write

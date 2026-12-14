@@ -7,7 +7,7 @@ import logging
 import re
 from typing import Any, Dict, Optional
 
-import config
+from backend import config
 
 logger = logging.getLogger(__name__)
 

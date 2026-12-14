@@ -91,7 +91,7 @@ async def prepare_atlassian_write(
 ) -> PendingAtlassianWrite:
     """Discover one Atlassian tool and stop the agent at its approval interrupt."""
     if mcp_url is None or enabled is None:
-        import config
+        from backend import config
         mcp_url = mcp_url if mcp_url is not None else config.ATLASSIAN_MCP_URL
         enabled = enabled if enabled is not None else config.ATLASSIAN_MCP_ENABLED
     from fastmcp import Client

@@ -9,13 +9,13 @@ from typing import Any
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-import config
-from atlassian_payloads import AtlassianPayloads
-from auth_atlassian import AtlassianAuthManager
-from document_generator import ConfluenceDocumentOrchestrator
-from langchain_atlassian import prepare_atlassian_write
-from langchain_llm import get_chat_model
-from validators import validate_jira_input
+from backend import config
+from integrations.atlassian.atlassian_payloads import AtlassianPayloads
+from integrations.atlassian.auth_atlassian import AtlassianAuthManager
+from backend.document_generator import ConfluenceDocumentOrchestrator
+from integrations.atlassian.langchain_atlassian import prepare_atlassian_write
+from integrations.llm.langchain_llm import get_chat_model
+from backend.validators import validate_jira_input
 
 app = FastAPI(title="Document creation API")
 

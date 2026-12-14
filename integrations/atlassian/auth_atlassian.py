@@ -90,7 +90,7 @@ class AtlassianAuthSettings:
 
     @classmethod
     def from_app_config(cls) -> "AtlassianAuthSettings":
-        import config
+        from backend import config
 
         return cls(
             mcp_url=config.ATLASSIAN_MCP_URL,
