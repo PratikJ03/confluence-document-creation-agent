@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List
 
-import config
+from backend import config
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ def generate_confluence_document(
     if not passages:
         raise ValueError("Cannot generate document without source passages.")
 
-    from langchain_llm import generate_with_langchain
+    from integrations.llm.langchain_llm import generate_with_langchain
 
     logger.info("Generating Confluence document with Bedrock model %s", config.BEDROCK_MODEL_ID)
     try:

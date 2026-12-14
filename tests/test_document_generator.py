@@ -3,7 +3,7 @@ tests/test_document_generator.py — Tests for the Confluence Document Orchestra
 """
 
 from unittest.mock import MagicMock
-from document_generator import ConfluenceDocumentOrchestrator
+from backend.document_generator import ConfluenceDocumentOrchestrator
 
 
 def test_prepare_document_preview_validation_failure():
@@ -32,7 +32,7 @@ def test_prepare_document_preview_flow(monkeypatch):
             "source_passages": kwargs.get("passages", []),
         }
 
-    monkeypatch.setattr("document_generator.generate_confluence_document", mock_gen)
+    monkeypatch.setattr("backend.document_generator.generate_confluence_document", mock_gen)
 
     preview = orch.prepare_document_preview(
         topic="Disaster Recovery Strategy",
@@ -63,9 +63,9 @@ def test_regenerate_and_revise_use_original_sources(monkeypatch):
         "provider": "bedrock",
         "model": "test-model",
     })
-    monkeypatch.setattr("document_generator.generate_confluence_document", generate)
+    monkeypatch.setattr("backend.document_generator.generate_confluence_document", generate)
     monkeypatch.setattr(
-        "document_generator.validate_document_output",
+        "backend.document_generator.validate_document_output",
         lambda *_: {"is_valid": True},
     )
 

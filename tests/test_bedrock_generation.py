@@ -1,8 +1,8 @@
 from unittest.mock import MagicMock
 
-import config
-import langchain_llm
-import llm_service
+from backend import config
+from integrations.llm import langchain_llm
+from integrations.llm import llm_service
 
 
 def test_bedrock_model_uses_configured_credentials_and_model(monkeypatch):

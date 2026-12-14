@@ -7,7 +7,7 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 from langchain_core.messages import AIMessage
 from langchain_core.tools import StructuredTool
 
-from langchain_atlassian import prepare_atlassian_write
+from integrations.atlassian.langchain_atlassian import prepare_atlassian_write
 
 
 class ToolCallingModel(FakeMessagesListChatModel):
@@ -23,7 +23,7 @@ def test_agent_waits_for_approval(monkeypatch, decision, name):
     send = AsyncMock(return_value='{"key":"KAN-123"}')
     original = "# Example\n\n" + "Exact markdown [Source 1].\n" * 500
     run_id = UUID("a1b2c3d4-1234-5678-1234-567812345678")
-    monkeypatch.setattr("langchain_atlassian.uuid4", lambda: run_id)
+    monkeypatch.setattr("integrations.atlassian.langchain_atlassian.uuid4", lambda: run_id)
 
     async def create_issue(summary: str) -> str:
         """Create a Jira issue."""
@@ -34,7 +34,7 @@ def test_agent_waits_for_approval(monkeypatch, decision, name):
     adapter.__aenter__.return_value = adapter
     adapter.list_tools.return_value = [tool]
     monkeypatch.setattr(mcp, "MCPAdapter", Mock(return_value=adapter))
-    monkeypatch.setattr("config.ATLASSIAN_MCP_ENABLED", True)
+    monkeypatch.setattr("backend.config.ATLASSIAN_MCP_ENABLED", True)
     model = ToolCallingModel(responses=[AIMessage(
         content="",
         tool_calls=[{

@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 
-import backend
+from backend import api as backend
 
 
 def test_sessions_are_isolated_and_approval_is_single_use(monkeypatch):

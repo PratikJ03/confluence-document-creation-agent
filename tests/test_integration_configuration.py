@@ -1,4 +1,4 @@
-from auth_atlassian import AtlassianAuthManager, AtlassianAuthSettings
+from integrations.atlassian.auth_atlassian import AtlassianAuthManager, AtlassianAuthSettings
 
 
 def test_auth_manager_accepts_independent_configuration():

@@ -14,8 +14,9 @@ ARG PIP_NO_INDEX
 RUN pip install --no-cache-dir --timeout 120 -r requirements.txt
 COPY requirements-api.txt ./
 RUN pip install --no-cache-dir --timeout 120 -r requirements-api.txt
-COPY . .
+COPY backend/ ./backend/
+COPY integrations/ ./integrations/
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
 USER appuser
 EXPOSE 8080
-CMD ["uvicorn", "backend:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "backend.api:app", "--host", "0.0.0.0", "--port", "8080"]

@@ -3,7 +3,7 @@ tests/test_validators.py — Unit tests for input and output validation.
 """
 
 import pytest
-from validators import count_words, validate_document_output, validate_input
+from backend.validators import count_words, validate_document_output, validate_input
 
 
 def test_validate_input_valid():

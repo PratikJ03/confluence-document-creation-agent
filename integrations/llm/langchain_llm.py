@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-import config
-from validators import DOCUMENT_SIZES
+from backend import config
+from backend.validators import DOCUMENT_SIZES
 
 
 def _sanitize_source_text(text: str) -> str:
