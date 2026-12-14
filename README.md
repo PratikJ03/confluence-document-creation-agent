@@ -1,6 +1,6 @@
 # Confluence Document Creation Agent
 
-The Streamlit frontend generates and reviews documents, then requests approval before creating Confluence pages or Jira issues. It communicates over HTTP with a separate backend. OAuth tokens and pending approvals stay in the backend process.
+The Streamlit frontend generates and reviews documents, then requests approval before creating Confluence pages or Jira issues. It communicates over HTTP with a separate backend. OAuth tokens stay in encrypted backend storage; approval records remain on the server.
 
 ## Project layout
 
@@ -49,7 +49,7 @@ python -m uvicorn backend.api:app --host 127.0.0.1 --port 8080
 streamlit run frontend.py --server.port 8501
 ```
 
-The frontend reads `BACKEND_URL`, defaulting to `http://localhost:8080`. It does not need the backend's credentials or Python modules. The backend uses in-memory sessions and pending approvals; restarting it signs users out and discards pending actions. Sessions expire after eight hours of inactivity and OAuth transactions after ten minutes. Run one backend worker; sessions are not shared between processes. The API is intended for a trusted local deployment; add an authentication and network security layer before exposing it remotely.
+The frontend reads `BACKEND_URL`, defaulting to `http://localhost:8080`. It does not need the backend's credentials or Python modules. Backend sessions, OAuth transactions, and local approvals are encrypted in SQLite under `APP_STATE_DIRECTORY` (default `state/`). Docker uses the `backend-state` volume. Keep both the database and its `state.key` on protected persistent storage. A backend restart preserves sessions and reviewed actions. Sessions expire after eight hours of inactivity, OAuth transactions after ten minutes, and approvals after thirty minutes by default. The API is intended for a trusted local deployment; add authentication and network controls before exposing it remotely.
 
 ## Reusing Atlassian authentication and writes
 
@@ -105,6 +105,9 @@ Automated tests mock external systems; real Bedrock generation and Atlassian OAu
 
 ## AgentCore development integration
 
-Phase 1 adds optional remote document generation and rewriting through AgentCore.
+Phase 1 adds remote document generation and rewriting. Phase 2 adds durable approval records and optional approved Atlassian writes through AgentCore.
 Local execution is the default. See [deployment instructions](deployment/agentcore/README.md)
 for GitHub OIDC setup, required AWS permissions, validation, and rollback.
+
+For write persistence, credential references, and status recovery, see
+[Phase 2 implementation notes](deployment/agentcore/PHASE2.md).

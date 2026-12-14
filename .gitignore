@@ -58,3 +58,6 @@ credentials.json
 .coverage
 htmlcov/
 
+
+# Encrypted local application state and its encryption key
+state/

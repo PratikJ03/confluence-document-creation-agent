@@ -2,7 +2,7 @@ name: AgentCore development
 on:
   pull_request:
   push:
-    branches: [codex/agentcore-phase1]
+    branches: [codex/agentcore-phase1, codex/agentcore-phase2]
   workflow_dispatch:
 permissions:
   contents: read

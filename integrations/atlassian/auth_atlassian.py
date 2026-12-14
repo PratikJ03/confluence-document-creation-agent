@@ -2,7 +2,7 @@
 auth_atlassian.py — Secure OAuth 2.1 & Enterprise Authentication for Atlassian MCP.
 
 Provides:
-- OAuth 2.1 session management (login, logout, refresh, revocation).
+- OAuth session management (login, expiry detection, and local logout).
 - Expiration tracking and automatic re-authentication notifications.
 - Granular error handling for 401 (expired/invalid) and 403 (permission denied).
 - Strict token masking: raw tokens and secrets are never logged or exposed.
@@ -310,7 +310,7 @@ class AtlassianAuthManager:
     async def complete_browser_oauth_exchange(self, code: str, session_data: Dict[str, Any]) -> AtlassianSession:
         """
         Exchange the OAuth authorization code returned by the browser for a live session.
-        Automatically saves the token to local storage so subsequent requests remain authenticated.
+        The consuming application is responsible for securely persisting the returned session.
         """
         from atlassian_mcp_auth import AtlassianMcpAuth, AuthorizationSession
 

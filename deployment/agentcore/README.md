@@ -1,9 +1,9 @@
 # AgentCore development deployment (Phase 1)
 
 GitHub is the source of code and deployment automation. No CodeCommit copy is used.
-The runtime hosts document generation and rewriting only. The Streamlit UI (8501),
+The runtime supports document generation and rewriting, with optional approved writes described in [Phase 2](PHASE2.md). The Streamlit UI (8501),
 FastAPI adapter (8080), Atlassian OAuth, and approved writes remain on the existing host.
-Runtime sessions contain no OAuth credentials or pending publishing operations.
+Runtime invocation payloads contain no OAuth credentials. Remote publishing retrieves version-bound credentials only after a durable approval claim.
 
 ## Current deployment status
 
@@ -89,8 +89,7 @@ with `topic`, `source_content`, `size`, `space`, and optional `parent_page_id`, 
 `operation=revise` with `preview` and optional `feedback`.
 
 For rollback, set `DOCUMENT_EXECUTION=local`, restart the backend, and refresh the UI.
-Existing sessions select their execution location when they are created. A backend
-restart also clears existing OAuth sessions and pending approvals, as before.
+Existing sessions select their execution location when they are created. Backend sessions and local approvals now persist in encrypted state; see the Phase 2 notes.
 Version rollback in AWS can use a previous immutable image with `deploy.py`.
 The CloudFormation template, workflow, and deployment script still need live AWS
 validation once deployment permissions are available.

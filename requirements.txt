@@ -16,3 +16,6 @@ langchain[mcp]>=1.5.2,<2
 langchain-core>=0.3.0,<2.0.0
 langchain-aws>=0.2.0,<2.0.0
 
+
+# Encrypted persistent backend state
+cryptography>=43.0.0

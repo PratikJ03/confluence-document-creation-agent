@@ -39,3 +39,10 @@ CONFLUENCE_PARENT_PAGE_ID: Optional[str] = os.getenv("CONFLUENCE_PARENT_PAGE_ID"
 DOCUMENT_EXECUTION: str = os.getenv("DOCUMENT_EXECUTION", "local").lower()
 AGENTCORE_RUNTIME_ARN: str = os.getenv("AGENTCORE_RUNTIME_ARN", "")
 AGENTCORE_QUALIFIER: str = os.getenv("AGENTCORE_QUALIFIER", "DEFAULT")
+
+# Durable backend state and optional remote approved writes.
+APP_STATE_DIRECTORY: str = os.getenv("APP_STATE_DIRECTORY", "state")
+WRITE_EXECUTION: str = os.getenv("WRITE_EXECUTION", "local").lower()
+APPROVAL_TTL_SECONDS: int = int(os.getenv("APPROVAL_TTL_SECONDS", "1800"))
+AGENTCORE_APPROVAL_TABLE: str = os.getenv("AGENTCORE_APPROVAL_TABLE", "")
+ATLASSIAN_SECRET_PREFIX: str = os.getenv("ATLASSIAN_SECRET_PREFIX", "document-agent/atlassian")
