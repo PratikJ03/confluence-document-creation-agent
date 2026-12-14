@@ -215,7 +215,7 @@ class AtlassianPayloads:
             page_url = f"{cloud_id}/wiki/spaces/{space_key}/pages/{page_id}"
 
         if not page_id:
-            logger.warning("MCP response did not contain page ID or URL: %s", result)
+            logger.warning("MCP response did not contain a confirmed page ID.")
             raise RuntimeError(
                 "Atlassian MCP returned success without a Confluence page ID. "
                 "The page was not confirmed as created; check the MCP response and logs."
@@ -270,7 +270,7 @@ class AtlassianPayloads:
             issue_url = f"{cloud_id}/browse/{issue_key}"
 
         if not issue_key and not issue_url:
-            logger.warning("MCP response did not contain issue key or URL: %s", result)
+            logger.warning("MCP response did not contain an issue key or URL.")
             issue_url = f"{cloud_id}/jira/your-work"
 
         return {

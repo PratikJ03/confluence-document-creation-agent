@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, StrictBool
 
 from backend import config
+from backend.operations import OperationsMiddleware
 from integrations.atlassian.atlassian_payloads import AtlassianPayloads
 from backend.sessions import (
     create_session as new_session,
@@ -23,6 +24,7 @@ from backend.document_requests import PreviewRequest, ReviseRequest
 from backend.validators import validate_jira_input
 
 app = FastAPI(title="Document creation API")
+app.add_middleware(OperationsMiddleware, service="backend")
 logger = logging.getLogger(__name__)
 
 
@@ -111,8 +113,8 @@ def logout(x_session: str | None = Header(default=None)):
 def document_result(operation):
     try:
         return operation()
-    except Exception:
-        logger.exception("Document operation failed")
+    except Exception as exc:
+        logger.error("Document operation failed: %s", type(exc).__name__)
         raise HTTPException(
             502, "Document generation failed. Check backend or runtime logs."
         ) from None

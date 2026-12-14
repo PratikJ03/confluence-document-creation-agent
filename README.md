@@ -111,3 +111,7 @@ for GitHub OIDC setup, required AWS permissions, validation, and rollback.
 
 For write persistence, credential references, and status recovery, see
 [Phase 2 implementation notes](deployment/agentcore/PHASE2.md).
+
+Phase 3 adds operational limits, content-free request metrics, protected production
+release configuration, and guarded rollback. See the [production runbook](deployment/agentcore/PRODUCTION.md).
+Live deployment and Atlassian end-to-end sign-off remain pending.

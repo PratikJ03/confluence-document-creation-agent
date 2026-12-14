@@ -4,6 +4,7 @@ from integrations.atlassian.langchain_atlassian import prepare_atlassian_write
 from integrations.atlassian.atlassian_payloads import AtlassianPayloads
 from integrations.atlassian.credentials import auth_fingerprint
 from integrations.llm.langchain_llm import get_chat_model
+from backend.operations import emit_metric
 
 
 async def send_action(record, auth):
@@ -48,8 +49,10 @@ async def execute_action(store, identifier, owner, auth_factory):
             live=False,
         ):
             raise RuntimeError("Could not record the confirmed result.")
+        emit_metric("writer", "write_confirmed", ConfirmedWriteCount=1)
         return result
     except BaseException:
         # A timeout/crash may follow an external success. Never reset to approved.
         store.transition(identifier, owner, "executing", "unknown", live=False)
+        emit_metric("writer", "write_unconfirmed", UnconfirmedWriteCount=1)
         raise

@@ -13,6 +13,8 @@ SIZES = {"short": "300–500", "medium": "800–1,200", "long": "1,500–2,000"}
 
 def api(method, path, data=None, authenticated=True):
     headers = {"X-Session": st.session_state.session} if authenticated else {}
+    if backend_key := os.environ.get("BACKEND_API_KEY"):
+        headers["X-Api-Key"] = backend_key
     try:
         response = httpx.request(
             method, API_URL + path, json=data, headers=headers, timeout=180

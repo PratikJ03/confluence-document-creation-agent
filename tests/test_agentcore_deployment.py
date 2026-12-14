@@ -20,7 +20,14 @@ def test_deployment_creates_or_updates_and_waits_for_ready(monkeypatch, existing
             )
         }
     ]
-    client.create_agent_runtime.return_value = {"agentRuntimeId": "runtime-id"}
+    client.create_agent_runtime.return_value = {
+        "agentRuntimeId": "runtime-id",
+        "agentRuntimeVersion": "2",
+    }
+    client.update_agent_runtime.return_value = {
+        "agentRuntimeId": "runtime-id",
+        "agentRuntimeVersion": "2",
+    }
     client.get_agent_runtime.side_effect = [
         {"status": "UPDATING"},
         {
@@ -53,7 +60,10 @@ def test_deployment_creates_or_updates_and_waits_for_ready(monkeypatch, existing
 def test_failed_deployment_does_not_report_ready():
     client = Mock()
     client.get_paginator.return_value.paginate.return_value = [{"agentRuntimes": []}]
-    client.create_agent_runtime.return_value = {"agentRuntimeId": "runtime-id"}
+    client.create_agent_runtime.return_value = {
+        "agentRuntimeId": "runtime-id",
+        "agentRuntimeVersion": "1",
+    }
     client.get_agent_runtime.return_value = {"status": "CREATE_FAILED"}
     with pytest.raises(RuntimeError, match="deployment failed"):
         deploy(
@@ -69,7 +79,10 @@ def test_failed_deployment_does_not_report_ready():
 def test_deployment_passes_shared_approval_table():
     client = Mock()
     client.get_paginator.return_value.paginate.return_value = [{"agentRuntimes": []}]
-    client.create_agent_runtime.return_value = {"agentRuntimeId": "runtime-id"}
+    client.create_agent_runtime.return_value = {
+        "agentRuntimeId": "runtime-id",
+        "agentRuntimeVersion": "1",
+    }
     client.get_agent_runtime.return_value = {
         "status": "READY",
         "agentRuntimeArn": "arn:test",

@@ -1,14 +1,28 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "Phase 1 development ECR and IAM for GitHub to AgentCore. Apply with CAPABILITY_NAMED_IAM.",
+  "Description": "GitHub to AgentCore resources, isolated by Stage. No resources are created until applied.",
   "Parameters": {
-    "GitHubRepository": {
-      "Type": "String",
-      "Default": "PratikJ03/confluence-document-creation-agent"
-    },
     "GitHubOidcProviderArn": {
       "Type": "String",
       "Description": "Existing token.actions.githubusercontent.com OIDC provider ARN in this AWS account."
+    },
+    "Stage": {
+      "Type": "String",
+      "Default": "dev",
+      "AllowedValues": [
+        "dev",
+        "prod"
+      ]
+    },
+    "BedrockModelResources": {
+      "Type": "CommaDelimitedList",
+      "Description": "Exact foundation-model and inference-profile ARNs, including regional model ARNs used by cross-region inference. Wildcards are not accepted.",
+      "AllowedPattern": "arn:aws[a-z-]*:bedrock:[a-z0-9-]+:[0-9]{0,12}:(foundation-model|inference-profile)/[A-Za-z0-9._:/-]+"
+    },
+    "GitHubOidcSubject": {
+      "Type": "String",
+      "Description": "Exact repository OIDC subject for the protected GitHub environment. Include immutable owner/repository IDs if enabled.",
+      "AllowedPattern": "repo:[^*?]+:environment:agentcore-(development|production)"
     }
   },
   "Resources": {
@@ -16,17 +30,22 @@
       "Type": "AWS::ECR::Repository",
       "DeletionPolicy": "Retain",
       "Properties": {
-        "RepositoryName": "document-agent-agentcore-dev",
+        "RepositoryName": {
+          "Fn::Sub": "document-agent-agentcore-${Stage}"
+        },
         "ImageTagMutability": "IMMUTABLE",
         "ImageScanningConfiguration": {
           "ScanOnPush": true
         }
-      }
+      },
+      "UpdateReplacePolicy": "Retain"
     },
     "RuntimeRole": {
       "Type": "AWS::IAM::Role",
       "Properties": {
-        "RoleName": "document-agent-agentcore-dev-runtime",
+        "RoleName": {
+          "Fn::Sub": "document-agent-agentcore-${Stage}-runtime"
+        },
         "AssumeRolePolicyDocument": {
           "Version": "2012-10-17",
           "Statement": [
@@ -63,14 +82,9 @@
                     "bedrock:InvokeModel",
                     "bedrock:InvokeModelWithResponseStream"
                   ],
-                  "Resource": [
-                    {
-                      "Fn::Sub": "arn:${AWS::Partition}:bedrock:*::foundation-model/*"
-                    },
-                    {
-                      "Fn::Sub": "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*"
-                    }
-                  ]
+                  "Resource": {
+                    "Ref": "BedrockModelResources"
+                  }
                 },
                 {
                   "Effect": "Allow",
@@ -113,7 +127,7 @@
                   "Effect": "Allow",
                   "Action": "logs:PutResourcePolicy",
                   "Resource": {
-                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/document_agent_dev-*"
+                    "Fn::Sub": "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/document_agent_${Stage}-*"
                   }
                 },
                 {
@@ -133,7 +147,7 @@
                   "Effect": "Allow",
                   "Action": "secretsmanager:GetSecretValue",
                   "Resource": {
-                    "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:document-agent/atlassian/*"
+                    "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:document-agent/${Stage}/atlassian/*"
                   }
                 }
               ]
@@ -145,7 +159,9 @@
     "DeployRole": {
       "Type": "AWS::IAM::Role",
       "Properties": {
-        "RoleName": "document-agent-agentcore-dev-github",
+        "RoleName": {
+          "Fn::Sub": "document-agent-agentcore-${Stage}-github"
+        },
         "AssumeRolePolicyDocument": {
           "Version": "2012-10-17",
           "Statement": [
@@ -161,7 +177,7 @@
                 "StringEquals": {
                   "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
                   "token.actions.githubusercontent.com:sub": {
-                    "Fn::Sub": "repo:${GitHubRepository}:environment:agentcore-development"
+                    "Ref": "GitHubOidcSubject"
                   }
                 }
               }
@@ -210,7 +226,7 @@
                     "bedrock-agentcore:GetAgentRuntime"
                   ],
                   "Resource": {
-                    "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/document_agent_dev-*"
+                    "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/document_agent_${Stage}-*"
                   }
                 },
                 {
@@ -239,6 +255,24 @@
                       "iam:AWSServiceName": "runtime-identity.bedrock-agentcore.amazonaws.com"
                     }
                   }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "bedrock-agentcore:CreateAgentRuntimeEndpoint",
+                    "bedrock-agentcore:UpdateAgentRuntimeEndpoint",
+                    "bedrock-agentcore:GetAgentRuntimeEndpoint"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/document_agent_${Stage}-*"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "bedrock-agentcore:InvokeAgentRuntime",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/document_agent_${Stage}-*"
+                  }
                 }
               ]
             }
@@ -251,7 +285,9 @@
       "DeletionPolicy": "Retain",
       "UpdateReplacePolicy": "Retain",
       "Properties": {
-        "TableName": "document-agent-approvals-dev",
+        "TableName": {
+          "Fn::Sub": "document-agent-approvals-${Stage}"
+        },
         "BillingMode": "PAY_PER_REQUEST",
         "AttributeDefinitions": [
           {
@@ -302,14 +338,14 @@
                 "secretsmanager:PutSecretValue"
               ],
               "Resource": {
-                "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:document-agent/atlassian/*"
+                "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:document-agent/${Stage}/atlassian/*"
               }
             },
             {
               "Effect": "Allow",
               "Action": "bedrock-agentcore:InvokeAgentRuntime",
               "Resource": {
-                "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/document_agent_dev-*"
+                "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/document_agent_${Stage}-*"
               }
             }
           ]

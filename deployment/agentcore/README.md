@@ -19,10 +19,10 @@ Do not copy `.env` credentials to GitHub or bake them into an image.
 1. Create or reuse an IAM OIDC provider for `https://token.actions.githubusercontent.com`,
    audience `sts.amazonaws.com` in the target AWS account.
 2. Apply `bootstrap.json` with CloudFormation, specifying that provider ARN and
-   `GitHubRepository=PratikJ03/confluence-document-creation-agent`. Acknowledge
+   `Stage=dev, the exact GitHubOidcSubject, and BedrockModelResources`. Acknowledge
    `CAPABILITY_NAMED_IAM`. This creates a development ECR repository, a runtime
    execution role, and a GitHub deployment role. Review the policy scope before applying;
-   Bedrock model access can be narrowed once the exact inference profile is confirmed.
+   supply exact model/profile ARNs including cross-region destination models.
 3. The template deliberately references an existing OIDC provider instead of taking
    ownership of the account-wide provider. It retains ECR on stack deletion.
 4. The deployment role can publish images and create/update only `document_agent_dev`
@@ -104,3 +104,5 @@ validation once deployment permissions are available.
   response. HTTP success does not imply all document quality checks passed.
 - Runtime container publication, IAM bootstrap, GitHub OIDC login, and live hosted
   AgentCore invocation remain unverified because deployment permissions are unavailable.
+
+Production release controls and remaining live checks are documented in [PRODUCTION.md](PRODUCTION.md).

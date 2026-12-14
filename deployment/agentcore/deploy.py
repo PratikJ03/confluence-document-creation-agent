@@ -3,10 +3,19 @@
 import argparse
 import json
 import time
+import re
 import boto3
 
 
-def deploy(client, *, name, image, role, model, max_tokens, approval_table=""):
+def deploy(
+    client, *, name, image, role, model, max_tokens, approval_table="", production=False
+):
+    if production and not re.fullmatch(
+        r"[a-z0-9.-]+/[a-z0-9/_-]+@sha256:[a-f0-9]{64}", image
+    ):
+        raise ValueError("Production requires an immutable ECR image digest.")
+    if not 1 <= max_tokens <= 8192:
+        raise ValueError("max_tokens must be between 1 and 8192.")
     runtimes = [
         r
         for page in client.get_paginator("list_agent_runtimes").paginate()
@@ -23,17 +32,22 @@ def deploy(client, *, name, image, role, model, max_tokens, approval_table=""):
             "BEDROCK_MAX_TOKENS": str(max_tokens),
         },
     )
+    if production:
+        spec["environmentVariables"]["APP_ENV"] = "production"
     if approval_table:
         spec["environmentVariables"]["AGENTCORE_APPROVAL_TABLE"] = approval_table
     if runtimes:
         runtime_id = runtimes[0]["agentRuntimeId"]
-        client.update_agent_runtime(agentRuntimeId=runtime_id, **spec)
+        deployed = client.update_agent_runtime(agentRuntimeId=runtime_id, **spec)
     else:
-        result = client.create_agent_runtime(agentRuntimeName=name, **spec)
-        runtime_id = result["agentRuntimeId"]
+        deployed = client.create_agent_runtime(agentRuntimeName=name, **spec)
+        runtime_id = deployed["agentRuntimeId"]
+    version = deployed["agentRuntimeVersion"]
     for _ in range(90):
-        result = client.get_agent_runtime(agentRuntimeId=runtime_id)
-        if result["status"] == "READY":
+        result = client.get_agent_runtime(
+            agentRuntimeId=runtime_id, agentRuntimeVersion=version
+        )
+        if result["status"] == "READY" and result["agentRuntimeVersion"] == version:
             return {
                 k: result[k]
                 for k in ("agentRuntimeArn", "agentRuntimeId", "agentRuntimeVersion")
@@ -50,6 +64,7 @@ if __name__ == "__main__":
         parser.add_argument("--" + field, required=True)
     parser.add_argument("--max-tokens", type=int, default=4096)
     parser.add_argument("--approval-table", default="")
+    parser.add_argument("--production", action="store_true")
     args = parser.parse_args()
     print(
         json.dumps(
@@ -61,6 +76,7 @@ if __name__ == "__main__":
                 model=args.model,
                 max_tokens=args.max_tokens,
                 approval_table=args.approval_table,
+                production=args.production,
             )
         )
     )

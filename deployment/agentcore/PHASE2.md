@@ -53,7 +53,7 @@ For an eventual AgentCore deployment, set on the backend:
 WRITE_EXECUTION=agentcore
 AGENTCORE_RUNTIME_ARN=<runtime ARN>
 AGENTCORE_APPROVAL_TABLE=document-agent-approvals-dev
-ATLASSIAN_SECRET_PREFIX=document-agent/atlassian
+ATLASSIAN_SECRET_PREFIX=document-agent/dev/atlassian
 ```
 
 Set the same `AGENTCORE_APPROVAL_TABLE` on the runtime, or supply
@@ -63,7 +63,7 @@ runtime refuses write operations.
 
 The updated bootstrap template defines an encrypted DynamoDB table (partition key
 `id`, TTL `purge_at`), runtime read/conditional-write permissions, and access to
-Secrets Manager under `document-agent/atlassian/*`. It outputs an unattached
+Secrets Manager under `document-agent/dev/atlassian/*`. It outputs an unattached
 `BackendWritePolicyArn` for the trusted backend identity. Keep the configured secret
 prefix consistent with the IAM scope. No template is applied as part of coding.
 

@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Annotated, Literal
 from backend import config
+from backend.operations import OperationsMiddleware
 from backend.document_requests import ReviseInvocation
 from integrations.atlassian.approval_store import DynamoApprovalStore
 from integrations.atlassian.credentials import VersionedSecretAuth
@@ -14,6 +15,7 @@ from backend.document_generator import ConfluenceDocumentOrchestrator
 from backend.document_requests import GenerateInvocation
 
 app = FastAPI(title="Document generation runtime")
+app.add_middleware(OperationsMiddleware, service="runtime")
 logger = logging.getLogger(__name__)
 
 
@@ -91,8 +93,8 @@ def invoke(body: RuntimeInvocation):
         return service.regenerate_document_preview(body.preview, body.feedback)
     except HTTPException:
         raise
-    except Exception:
-        logger.exception("Document operation failed")
+    except Exception as exc:
+        logger.error("Document operation failed: %s", type(exc).__name__)
         raise HTTPException(
             502, "Document generation failed. Check runtime logs."
         ) from None

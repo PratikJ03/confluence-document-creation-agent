@@ -16,6 +16,7 @@ services:
       dockerfile: Dockerfile.frontend
     environment:
       BACKEND_URL: http://backend:8080
+      BACKEND_API_KEY: ${BACKEND_API_KEY:-}
     ports:
       - "127.0.0.1:8501:8501"
     depends_on:
