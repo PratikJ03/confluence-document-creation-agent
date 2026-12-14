@@ -1,5 +1,6 @@
 """Streamlit client for the document creation HTTP API."""
 import hashlib
+import html
 import os
 
 import httpx
@@ -31,6 +32,7 @@ try:
     if "code" in st.query_params and "state" in st.query_params:
         result = api("POST", "/auth/callback", {"code": st.query_params["code"], "state": st.query_params["state"]}, False)
         st.session_state.session = result["session"]
+        st.session_state.pop("auth_url", None)
         st.query_params.clear()
         st.success("Atlassian account connected.")
     elif "error" in st.query_params:
@@ -57,13 +59,22 @@ with st.sidebar:
             st.rerun()
     else:
         st.caption("Disconnected")
-        if st.button("Connect with Atlassian"):
+        if not st.session_state.get("auth_url") and st.button("Connect with Atlassian"):
             try:
-                st.session_state.auth_url = api("POST", "/auth/start")["auth_url"]
+                with st.spinner("Preparing Atlassian sign-in…"):
+                    st.session_state.auth_url = api("POST", "/auth/start")["auth_url"]
             except RuntimeError as exc:
                 st.error(str(exc))
         if st.session_state.get("auth_url"):
-            st.link_button("Authorize on Atlassian", st.session_state.auth_url)
+            auth_url = html.escape(st.session_state.auth_url, quote=True)
+            st.markdown(
+                f'<a href="{auth_url}" target="_self">Continue to Atlassian sign-in</a>',
+                unsafe_allow_html=True,
+            )
+            st.caption("Sign in and approve access; you will return to this page.")
+            if st.button("Cancel sign-in"):
+                st.session_state.pop("auth_url", None)
+                st.rerun()
     with st.expander("System details"):
         st.write(f"Model: {settings['model']}")
 
@@ -103,8 +114,17 @@ def review(key):
 
 
 st.header("Confluence Document Creator")
-spec, draft, jira = st.tabs(["Document Specification", "Review & Preview", "Create Jira Task"])
-with spec:
+if next_section := st.session_state.pop("next_section", None):
+    st.session_state.section = next_section
+sections = ["Document Specification"]
+if st.session_state.get("preview"):
+    sections.append("Review & Preview")
+sections.append("Create Jira Task")
+section = st.radio(
+    "Section", sections,
+    horizontal=True, key="section", label_visibility="collapsed",
+)
+if section == "Document Specification":
     with st.form("document"):
         topic = st.text_input("Document Topic / Title *")
         source = st.text_area("Source Content / Reference Notes *", height=220)
@@ -119,18 +139,23 @@ with spec:
                 st.session_state.preview = result
                 st.session_state.pop("pending_page", None)
                 st.session_state.pop("published", None)
-                st.success("Draft ready. Open Review & Preview.")
+                st.session_state.next_section = "Review & Preview"
+                st.session_state.draft_notice = "Draft ready for review."
+                st.rerun()
             else:
                 for error in result.get("errors", []):
                     st.error(error)
         except RuntimeError as exc:
             st.error(str(exc))
 
-with draft:
+if section == "Review & Preview":
     preview = st.session_state.get("preview")
     if not preview:
         st.info("Generate a draft in Document Specification to preview it here.")
     else:
+        if notice := st.session_state.pop("draft_notice", None):
+            st.toast(notice, icon="✅")
+            st.success(notice)
         st.markdown(preview["document_markdown"])
         quality = preview["quality_report"]
         with st.expander("Quality & sources"):
@@ -156,10 +181,11 @@ with draft:
                 st.warning("Describe the changes you want to make.")
             else:
                 try:
-                    with st.spinner("Updating draft…"):
+                    with st.spinner("Rewriting your draft…" if revise else "Generating a fresh draft…", show_time=True):
                         st.session_state.preview = api("POST", "/documents/revise", {"preview": preview, "feedback": feedback if revise else ""})
                     st.session_state.pop("pending_page", None)
                     st.session_state.pop("published", None)
+                    st.session_state.draft_notice = "Your draft has been rewritten with your suggestions." if revise else "Your fresh draft is ready."
                     st.rerun()
                 except RuntimeError as exc:
                     st.error(str(exc))
@@ -172,6 +198,7 @@ with draft:
         if st.button("Discard Preview"):
             st.session_state.pop("preview", None)
             st.session_state.pop("pending_page", None)
+            st.session_state.next_section = "Document Specification"
             st.rerun()
         page = review("pending_page")
         if page:
@@ -182,7 +209,7 @@ with draft:
         if page.get("url"):
             st.link_button("Open in Confluence", page["url"])
 
-with jira:
+if section == "Create Jira Task":
     with st.form("jira"):
         project = st.text_input("Jira Project Key *")
         summary = st.text_input("Task Summary / Title *")
