@@ -102,3 +102,9 @@ python -m pytest -q -p no:cacheprovider
 The runtime backend image does not include the frontend or test dependencies.
 
 Automated tests mock external systems; real Bedrock generation and Atlassian OAuth/publishing require configured credentials and a live account.
+
+## AgentCore development integration
+
+Phase 1 adds optional remote document generation and rewriting through AgentCore.
+Local execution is the default. See [deployment instructions](deployment/agentcore/README.md)
+for GitHub OIDC setup, required AWS permissions, validation, and rollback.

@@ -34,3 +34,8 @@ ATLASSIAN_USER_EMAIL: Optional[str] = os.getenv("ATLASSIAN_USER_EMAIL", "")
 ATLASSIAN_CLOUD_ID: Optional[str] = os.getenv("ATLASSIAN_CLOUD_ID")
 CONFLUENCE_DEFAULT_SPACE: str = os.getenv("CONFLUENCE_DEFAULT_SPACE", "")
 CONFLUENCE_PARENT_PAGE_ID: Optional[str] = os.getenv("CONFLUENCE_PARENT_PAGE_ID")
+
+# Document execution location; local remains the default until development validation passes.
+DOCUMENT_EXECUTION: str = os.getenv("DOCUMENT_EXECUTION", "local").lower()
+AGENTCORE_RUNTIME_ARN: str = os.getenv("AGENTCORE_RUNTIME_ARN", "")
+AGENTCORE_QUALIFIER: str = os.getenv("AGENTCORE_QUALIFIER", "DEFAULT")

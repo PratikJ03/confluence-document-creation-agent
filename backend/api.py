@@ -1,6 +1,7 @@
 """HTTP interface for document generation, OAuth and approval-gated writes."""
 from __future__ import annotations
 
+import logging
 import secrets
 import time
 from dataclasses import dataclass, field
@@ -12,19 +13,21 @@ from pydantic import BaseModel, Field
 from backend import config
 from integrations.atlassian.atlassian_payloads import AtlassianPayloads
 from integrations.atlassian.auth_atlassian import AtlassianAuthManager
-from backend.document_generator import ConfluenceDocumentOrchestrator
+from backend.document_service import create_document_service
+from backend.document_requests import PreviewRequest, ReviseRequest
 from integrations.atlassian.langchain_atlassian import prepare_atlassian_write
 from integrations.llm.langchain_llm import get_chat_model
 from backend.validators import validate_jira_input
 
 app = FastAPI(title="Document creation API")
+logger = logging.getLogger(__name__)
 
 
 @dataclass
 class Session:
     # Do not automatically load the machine's token into every user session.
     auth: AtlassianAuthManager = field(default_factory=lambda: AtlassianAuthManager(auto_load_saved=False))
-    orchestrator: ConfluenceDocumentOrchestrator = field(default_factory=ConfluenceDocumentOrchestrator)
+    orchestrator: Any = field(default_factory=create_document_service)
     pending: dict[str, Any] = field(default_factory=dict)
     touched: float = field(default_factory=time.monotonic)
 
@@ -43,17 +46,6 @@ def session_for(token: str | None) -> Session:
         raise HTTPException(401, "Session expired. Refresh the application.")
     session.touched = time.monotonic()
     return session
-
-
-class PreviewRequest(BaseModel):
-    topic: str
-    source_content: str
-    size: str
-
-
-class ReviseRequest(BaseModel):
-    preview: dict
-    feedback: str = ""
 
 
 class CallbackRequest(BaseModel):
@@ -135,17 +127,27 @@ def logout(x_session: str | None = Header(default=None)):
     return {"ok": True}
 
 
+def document_result(operation):
+    try:
+        return operation()
+    except Exception:
+        logger.exception("Document operation failed")
+        raise HTTPException(502, "Document generation failed. Check backend or runtime logs.") from None
+
+
 @app.post("/documents/preview")
 def preview(body: PreviewRequest, x_session: str | None = Header(default=None)):
-    return session_for(x_session).orchestrator.prepare_document_preview(
+    service = session_for(x_session).orchestrator
+    return document_result(lambda: service.prepare_document_preview(
         body.topic, body.source_content, body.size,
         config.CONFLUENCE_DEFAULT_SPACE, config.CONFLUENCE_PARENT_PAGE_ID,
-    )
+    ))
 
 
 @app.post("/documents/revise")
 def revise(body: ReviseRequest, x_session: str | None = Header(default=None)):
-    return session_for(x_session).orchestrator.regenerate_document_preview(body.preview, body.feedback)
+    service = session_for(x_session).orchestrator
+    return document_result(lambda: service.regenerate_document_preview(body.preview, body.feedback))
 
 
 async def prepare(session: Session, name: str, arguments: dict):

@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 from fastapi.testclient import TestClient
 
 from backend import api as backend
+from backend.document_generator import ConfluenceDocumentOrchestrator
 
 
 def test_sessions_are_isolated_and_approval_is_single_use(monkeypatch):
@@ -45,7 +46,7 @@ def test_preview_uses_server_destination(monkeypatch):
         captured.update(topic=topic, source=source, size=size, space=space, parent=parent)
         return {"success": True}
 
-    monkeypatch.setattr(backend.ConfluenceDocumentOrchestrator, "prepare_document_preview", generate)
+    monkeypatch.setattr(ConfluenceDocumentOrchestrator, "prepare_document_preview", generate)
     response = client.post("/documents/preview", headers={"X-Session": token}, json={"topic": "Title", "source_content": "Notes", "size": "short"})
     assert response.json() == {"success": True}
     assert captured["space"] == backend.config.CONFLUENCE_DEFAULT_SPACE
