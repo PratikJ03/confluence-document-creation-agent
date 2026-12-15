@@ -101,8 +101,8 @@ concurrent claims, rejected and unapproved calls, remote credential version chan
 backend-to-runtime reference-only calls, and no retry after an uncertain outcome.
 AWS services and Atlassian writes are mocked. Live DynamoDB/Secrets Manager policies,
 AgentCore deployment, and authenticated publishing need separate environment checks.
-The GitHub workflow tests the Phase 2 branch; automatic deployment stays restricted
-to the Phase 1 development branch. This preserves the code-only scope.
+GitHub CI runs tests and container health checks only. Deployment is performed
+directly with an authorized AWS identity; no GitHub-to-AWS trust is needed.
 
 Implementation verification: 59 automated tests passed locally. A separate real
 Uvicorn process restart recovered a browser session, a saved test identity, and

@@ -107,7 +107,7 @@ Automated tests mock external systems; real Bedrock generation and Atlassian OAu
 
 Phase 1 adds remote document generation and rewriting. Phase 2 adds durable approval records and optional approved Atlassian writes through AgentCore.
 Local execution is the default. See [deployment instructions](deployment/agentcore/README.md)
-for GitHub OIDC setup, required AWS permissions, validation, and rollback.
+for direct AWS deployment, required permissions, validation, and rollback.
 
 For write persistence, credential references, and status recovery, see
 [Phase 2 implementation notes](deployment/agentcore/PHASE2.md).
@@ -115,3 +115,6 @@ For write persistence, credential references, and status recovery, see
 Phase 3 adds operational limits, content-free request metrics, protected production
 release configuration, and guarded rollback. See the [production runbook](deployment/agentcore/PRODUCTION.md).
 Live deployment and Atlassian end-to-end sign-off remain pending.
+
+GitHub hosts the source and runs tests/container checks only. Deployment uses an
+AWS operator identity directly; no GitHub-to-AWS connection is required.

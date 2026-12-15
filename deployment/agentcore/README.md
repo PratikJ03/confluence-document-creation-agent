@@ -1,81 +1,93 @@
-# AgentCore development deployment (Phase 1)
+# Direct AWS deployment for AgentCore
 
-GitHub is the source of code and deployment automation. No CodeCommit copy is used.
-The runtime supports document generation and rewriting, with optional approved writes described in [Phase 2](PHASE2.md). The Streamlit UI (8501),
-FastAPI adapter (8080), Atlassian OAuth, and approved writes remain on the existing host.
-Runtime invocation payloads contain no OAuth credentials. Remote publishing retrieves version-bound credentials only after a durable approval claim.
+GitHub stores the code and runs tests/container health checks only. It does not
+publish to ECR, sign in to AWS, or deploy the runtime. No GitHub identity provider,
+repository AWS secrets, GitHub environment, or federated deployment role is required.
 
-## Current deployment status
+The Streamlit UI (8501) talks to the FastAPI backend (8080). The backend optionally
+invokes AgentCore for generation, rewriting, and approved writes. That application
+architecture is independent of where source code is stored.
 
-The existing project `.env` credentials resolve to account `144831534428` in
-`eu-west-1`. STS succeeds. AWS denies `bedrock-agentcore:ListAgentRuntimes` and
-`ecr:DescribeRepositories`. No AgentCore runtime or ECR repository has been created
-by this integration. AWS CLI's separately configured default credentials are invalid;
-use the project credential configuration locally, or a valid deployment role.
-Do not copy `.env` credentials to GitHub or bake them into an image.
+## Current status and required access
 
-## One-time AWS administrator setup
+The runtime and backend code are tested; no hosted AgentCore deployment has been
+verified. The project's existing Bedrock credentials authenticate, but AWS denied
+AgentCore runtime listing and ECR repository listing at the last check. Console login
+and AWS CLI login are separate; configure an authorized AWS operator profile on the
+machine that will build and deploy. Do not paste passwords or secret keys into chat.
+Use your organization's SSO/role flow when available.
 
-1. Create or reuse an IAM OIDC provider for `https://token.actions.githubusercontent.com`,
-   audience `sts.amazonaws.com` in the target AWS account.
-2. Apply `bootstrap.json` with CloudFormation, specifying that provider ARN and
-   `Stage=dev, the exact GitHubOidcSubject, and BedrockModelResources`. Acknowledge
-   `CAPABILITY_NAMED_IAM`. This creates a development ECR repository, a runtime
-   execution role, and a GitHub deployment role. Review the policy scope before applying;
-   supply exact model/profile ARNs including cross-region destination models.
-3. The template deliberately references an existing OIDC provider instead of taking
-   ownership of the account-wide provider. It retains ECR on stack deletion.
-4. The deployment role can publish images and create/update only `document_agent_dev`
-   runtimes. Production permissions and deployments are outside Phase 1.
+The machine needs Docker running and Python application dependencies installed.
+An authorized AWS administrator applies `bootstrap.json` once using CloudFormation.
+Its only parameters are `Stage` (dev or prod) and `BedrockModelResources` (exact model
+and inference-profile ARNs, including destination models for cross-region profiles).
+It creates a stage-specific ECR repository, runtime execution role, approval table,
+and optional operator/backend IAM policies. It creates no AWS login identity or
+external identity-provider trust. Acknowledge named IAM resources in the console.
 
-## GitHub configuration
+The `DeploymentPolicyArn` output can be attached to an existing authorized AWS
+operator identity by an administrator. It grants ECR publication, AgentCore
+management/invocation, and permission to pass only this stage's execution role.
+The one-time CloudFormation/IAM bootstrap requires separate administrator rights;
+the operator policy does not grant permission to administer IAM or attach itself.
+The `BackendWritePolicyArn` output is for the trusted application's AWS identity.
+No existing identity provider or unrelated AWS role should be edited or deleted.
 
-Create a GitHub environment named `agentcore-development`. In repository Actions
-variables (not only environment variables), configure:
+## Build and deploy directly (PowerShell)
 
-| Variable | Value |
-| --- | --- |
-| `AWS_REGION` | `eu-west-1` |
-| `AGENTCORE_DEPLOY_ROLE_ARN` | CloudFormation `DeployRoleArn` output |
-| `AGENTCORE_EXECUTION_ROLE_ARN` | CloudFormation `RuntimeRoleArn` output |
-| `BEDROCK_MODEL_ID` | Existing `.env` `BEDROCK_MODEL_ID` |
+Run from the repository root with a valid AWS CLI profile. The example uses the
+development stage in Ireland. Select your own already-configured profile if needed.
+The commands publish/create AWS resources; run them only when deployment is intended.
 
-OIDC trust is restricted to this repository and the `agentcore-development`
-environment. Limit permitted deployment branches for that environment to
-`codex/agentcore-phase1`. The workflow also checks the branch. Pull requests run
-only tests with no AWS deployment credentials. If the deployment role variable is
-missing, deployment is skipped; passing tests alone do not mean AWS was deployed.
+```powershell
+$env:AWS_REGION = 'eu-west-1'
+aws sts get-caller-identity
+$account = aws sts get-caller-identity --query Account --output text
+if ($LASTEXITCODE -ne 0 -or $account -notmatch '^\d{12}$') { throw 'AWS deployment login is not ready' }
+$registry = "$account.dkr.ecr.$env:AWS_REGION.amazonaws.com"
+$repository = 'document-agent-agentcore-dev'
+$revision = git rev-parse HEAD
+aws ecr get-login-password --region $env:AWS_REGION | docker login --username AWS --password-stdin $registry
+if ($LASTEXITCODE -ne 0) { throw 'ECR login failed' }
+docker buildx build --platform linux/arm64 -f deployment/agentcore/Dockerfile -t "${registry}/${repository}:$revision" --push .
+if ($LASTEXITCODE -ne 0) { throw 'Image build/publication failed' }
+$digest = aws ecr describe-images --repository-name $repository --image-ids "imageTag=$revision" --query 'imageDetails[0].imageDigest' --output text
+if ($LASTEXITCODE -ne 0) { throw 'Image lookup failed' }
+$image = "${registry}/${repository}@$digest"
+```
 
-Push `codex/agentcore-phase1`, or manually run **AgentCore development** on that
-branch after configuring variables. Tests must pass before the ARM64 container is
-built and published to ECR. The image tag is the commit SHA; deployment waits for
-READY and saves the runtime ARN/version as an Actions artifact and job summary.
-If retrying a failed run after its image was already pushed, reuse the published
-SHA image and run `deploy.py` rather than overwrite an immutable tag.
+ECR tags are immutable. If the revision image already exists, reuse its digest
+instead of rebuilding that tag. Then deploy using the bootstrap RuntimeRoleArn output:
 
-## Connect the current backend after deployment
+```powershell
+python deployment/agentcore/deploy.py --region eu-west-1 --name document_agent_dev --image $image --role <RuntimeRoleArn> --model <existing-Bedrock-model-ID> --approval-table document-agent-approvals-dev
+```
 
-Grant its AWS principal `bedrock-agentcore:InvokeAgentRuntime` on the new runtime ARN
-and its endpoint ARNs (`<runtime-arn>/runtime-endpoint/*`). Set these values in the
-local `.env`:
+Use `--production` and matching prod resources for a production candidate; see
+[PRODUCTION.md](PRODUCTION.md) before changing its named endpoint. The deployment
+script waits for the exact new version to be READY. Record its ARN, ID, version,
+image digest, and source revision locally. A successful deployment still needs the
+smoke and full UI checks below.
+
+## Connect the backend after deployment
+
+Give its AWS identity permission to invoke the deployed runtime and set in `.env`:
 
 ```dotenv
 DOCUMENT_EXECUTION=agentcore
-AGENTCORE_RUNTIME_ARN=<runtime ARN from the successful deployment>
+AGENTCORE_RUNTIME_ARN=<deployed runtime ARN>
 AGENTCORE_QUALIFIER=DEFAULT
 ```
 
-Restart the backend, then refresh the UI to create a fresh application session.
-The backend's AWS credentials sign calls; they are never passed to the runtime.
-The runtime's execution role obtains Bedrock credentials through the AWS chain.
-Only draft content and its supplied source passages are sent for generation.
-Each backend session receives a separate random UUID for AgentCore calls.
-Generation is stateless: revisions send the previous draft and its original sources.
-The remote adapter closes response streams and does not retry or fall back silently.
+For production use the named `production` endpoint and the production access settings.
+Remote approved writes additionally need `WRITE_EXECUTION=agentcore`, the matching
+approval table, and the stage's Secrets Manager prefix; see [PHASE2.md](PHASE2.md).
+Restart the backend and refresh the UI. OAuth sessions and local approvals persist
+in the protected state volume. Tokens are never put in runtime invocation payloads.
 
-Run the full UI check: generate a short draft, verify citations, rewrite using
-feedback, confirm the review view updates, then repeat in a second browser session.
-Do not mark deployment complete until these checks run against a real runtime.
+Test generation, rewriting, quality reports, and separate user sessions. Test actual
+approved publishing only in designated Confluence/Jira test destinations. These live
+checks have not been performed against a hosted runtime yet.
 
 ## Local runtime and rollback
 
@@ -83,26 +95,9 @@ Do not mark deployment complete until these checks run against a real runtime.
 python -m uvicorn integrations.agentcore.runtime:app --host 127.0.0.1 --port 8080
 ```
 
-Use `/ping` for health and `/invocations` for generation. Run this separately from
-the normal backend if both would bind 8080. The JSON body uses `operation=generate`
-with `topic`, `source_content`, `size`, `space`, and optional `parent_page_id`, or
-`operation=revise` with `preview` and optional `feedback`.
-
-For rollback, set `DOCUMENT_EXECUTION=local`, restart the backend, and refresh the UI.
-Existing sessions select their execution location when they are created. Backend sessions and local approvals now persist in encrypted state; see the Phase 2 notes.
-Version rollback in AWS can use a previous immutable image with `deploy.py`.
-The CloudFormation template, workflow, and deployment script still need live AWS
-validation once deployment permissions are available.
-
-## Verification performed during implementation
-
-- 41 automated tests passed, including backend-to-runtime generation/revision contract,
-  separate session IDs, invalid responses, sanitized failures, and deploy create/update paths.
-- Local runtime `/ping` returned Healthy. Real Bedrock generation and rewriting both
-  returned HTTP 200 through `/invocations` using the existing `.env` credentials.
-- Sample short documents exceeded the target word range; quality reports remain in the
-  response. HTTP success does not imply all document quality checks passed.
-- Runtime container publication, IAM bootstrap, GitHub OIDC login, and live hosted
-  AgentCore invocation remain unverified because deployment permissions are unavailable.
-
-Production release controls and remaining live checks are documented in [PRODUCTION.md](PRODUCTION.md).
+Use `/ping` for health and `/invocations` for generation/revision/approved-action
+references. Do not run it on the normal backend's port simultaneously. For application
+rollback, set DOCUMENT_EXECUTION=local and restart the backend. Resolve in-flight
+writes before changing WRITE_EXECUTION; local and remote journals are separate.
+For a production version rollback, use the guarded `release.py` command described
+in the production runbook. A code rollback does not undo external published items.

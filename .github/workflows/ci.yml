@@ -1,0 +1,51 @@
+name: AgentCore checks
+on:
+  pull_request:
+  push:
+    branches: [main, "codex/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: agentcore-checks-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt -r requirements-api.txt -r requirements-frontend.txt -r requirements-test.txt
+      - run: python -m pip check
+      - run: python -m pytest -q -p no:cacheprovider
+  runtime-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build packaged runtime
+        run: docker build -f deployment/agentcore/Dockerfile -t agentcore-ci .
+      - name: Check container health without AWS access
+        run: |
+          docker run -d --name runtime-check -e APP_ENV=production -p 127.0.0.1:8080:8080 agentcore-ci
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8080/ping; then exit 0; fi
+            sleep 1
+          done
+          docker logs runtime-check
+          exit 1
+      - name: Stop test container
+        if: always()
+        run: docker rm -f runtime-check || true
+
+  templates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install cfn-lint
+      - run: cfn-lint -t deployment/agentcore/bootstrap.json deployment/agentcore/monitoring.json

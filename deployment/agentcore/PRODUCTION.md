@@ -6,28 +6,28 @@ the AgentCore branches. A production deployment and live sign-off are still pend
 
 ## Release controls
 
-The production workflow is manually dispatched, only from `main`, and uses the
-`agentcore-production` GitHub environment with OIDC. Before use, an administrator
-must configure required reviewers, prevent self-review where supported, and restrict
-the environment to main. YAML cannot create or enforce those repository settings.
-Use separate production environment variables for the deployment/execution role
-ARNs, model ID, and region. Never reuse the development deployment role for production.
+Releases run directly from a machine with an authorized AWS operator identity.
+GitHub is source storage and CI only; it has no AWS deployment permissions or release
+workflow. Follow the [direct deployment instructions](README.md) to build and publish
+an ARM64 image pinned by digest, then use the tested deployment/release helpers:
 
-Three workflow actions are available:
+1. Run the full automated tests and record the source revision.
+2. Deploy a candidate with `deploy.py --production`, using prod repository, execution
+   role, model, and approval table. Record the returned runtime ID/version/ARN.
+3. Create its named endpoint with `release.py --endpoint candidate_<version>
+   --version <version> --expected-version none` and the matching region/runtime ID.
+4. Run `python -m deployment.agentcore.smoke --region <region> --runtime-arn <arn>
+   --qualifier candidate_<version>`; quality failures block promotion.
+5. Promote with `release.py --version <version> --expected-version <current-version>`
+   (or `none` for the first production endpoint). Preserve release-plan.json and the
+   command's confirmed result in the release record.
 
-- `candidate`: build an ARM64 image, pin its ECR digest, create a new immutable runtime
-  version, and create `candidate_<version>`. The named production endpoint stays put.
-- `promote`: run generation and rewrite against that named candidate, requiring usable
-  output and passing quality reports; then move the production endpoint only if its
-  current version equals the operator's explicit expected version.
-- `rollback`: move production to a previous READY version using the same expected-
-  version guard. It does not regenerate documents or retry previously submitted writes.
-
-All actions run tests first. Production releases are serialized in GitHub Actions.
-Manual console changes can still race the control-plane API; coordinate operators.
-The release plan, including previous and target versions, is saved before switching
-and uploaded even if the switch fails. A failed switch must be inspected before retry.
-The job can pass only on main; pushing an AgentCore branch runs CI without deploying.
+Coordinate operators so only one release runs at a time. The expected-version guard
+checks the current endpoint but the AWS update API does not provide an atomic
+compare-and-swap, so concurrent console changes must be avoided. The release plan
+records previous and target versions before switching. Inspect any failed switch
+before retrying; rollback uses the same guarded command targeting a previous READY
+version. It does not regenerate content or replay submitted writes.
 
 Use `AGENTCORE_QUALIFIER=production` on the backend. Production startup refuses remote execution with DEFAULT. DEFAULT automatically follows
 new runtime versions, so it is not the production release selector. Existing runtime
@@ -40,9 +40,9 @@ The single `bootstrap.json` supports `Stage=dev` or `Stage=prod`, creating separ
 repositories, roles, tables, and secret prefixes. Supply exact Bedrock model and
 inference-profile ARNs in `BedrockModelResources`; wildcards are rejected. Cross-region
 profiles need their permitted destination foundation-model ARNs as well.
-Supply the exact GitHub OIDC subject for the protected environment; repositories
-using immutable subject claims must include their owner/repository IDs. Check the
-actual claim rather than guessing it. Stage and environment must match.
+No external identity provider is needed. Attach DeploymentPolicyArn to an existing
+AWS operator identity through your authorized administrator. Use the AWS credential
+chain/profile directly; do not store deployment credentials in the source repository.
 
 The production backend's secret prefix is `document-agent/prod/atlassian`; development
 uses `document-agent/dev/atlassian`. Set `AGENTCORE_APPROVAL_TABLE` to the matching
@@ -111,7 +111,7 @@ local and remote journals; drain or resolve submissions first.
 
 ## Live release sign-off (not yet performed)
 
-1. Verify protected GitHub environment, least-privilege roles, matching model access,
+1. Verify the authorized AWS operator identity, least-privilege roles, matching model access,
    durable backend volume/backup, and production endpoint configuration.
 2. Deploy a candidate and run smoke checks. Oversized or invalid generated documents
    fail the quality gate; investigate rather than bypass it.

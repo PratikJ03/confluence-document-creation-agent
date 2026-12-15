@@ -1,11 +1,7 @@
 {
   "AWSTemplateFormatVersion": "2010-09-09",
-  "Description": "GitHub to AgentCore resources, isolated by Stage. No resources are created until applied.",
+  "Description": "AgentCore resources for direct AWS deployment, isolated by Stage.",
   "Parameters": {
-    "GitHubOidcProviderArn": {
-      "Type": "String",
-      "Description": "Existing token.actions.githubusercontent.com OIDC provider ARN in this AWS account."
-    },
     "Stage": {
       "Type": "String",
       "Default": "dev",
@@ -18,11 +14,6 @@
       "Type": "CommaDelimitedList",
       "Description": "Exact foundation-model and inference-profile ARNs, including regional model ARNs used by cross-region inference. Wildcards are not accepted.",
       "AllowedPattern": "arn:aws[a-z-]*:bedrock:[a-z0-9-]+:[0-9]{0,12}:(foundation-model|inference-profile)/[A-Za-z0-9._:/-]+"
-    },
-    "GitHubOidcSubject": {
-      "Type": "String",
-      "Description": "Exact repository OIDC subject for the protected GitHub environment. Include immutable owner/repository IDs if enabled.",
-      "AllowedPattern": "repo:[^*?]+:environment:agentcore-(development|production)"
     }
   },
   "Resources": {
@@ -156,130 +147,6 @@
         ]
       }
     },
-    "DeployRole": {
-      "Type": "AWS::IAM::Role",
-      "Properties": {
-        "RoleName": {
-          "Fn::Sub": "document-agent-agentcore-${Stage}-github"
-        },
-        "AssumeRolePolicyDocument": {
-          "Version": "2012-10-17",
-          "Statement": [
-            {
-              "Effect": "Allow",
-              "Principal": {
-                "Federated": {
-                  "Ref": "GitHubOidcProviderArn"
-                }
-              },
-              "Action": "sts:AssumeRoleWithWebIdentity",
-              "Condition": {
-                "StringEquals": {
-                  "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                  "token.actions.githubusercontent.com:sub": {
-                    "Ref": "GitHubOidcSubject"
-                  }
-                }
-              }
-            }
-          ]
-        },
-        "Policies": [
-          {
-            "PolicyName": "DeployDevelopmentRuntime",
-            "PolicyDocument": {
-              "Version": "2012-10-17",
-              "Statement": [
-                {
-                  "Effect": "Allow",
-                  "Action": "ecr:GetAuthorizationToken",
-                  "Resource": "*"
-                },
-                {
-                  "Effect": "Allow",
-                  "Action": [
-                    "ecr:BatchCheckLayerAvailability",
-                    "ecr:InitiateLayerUpload",
-                    "ecr:UploadLayerPart",
-                    "ecr:CompleteLayerUpload",
-                    "ecr:PutImage",
-                    "ecr:BatchGetImage",
-                    "ecr:DescribeImages"
-                  ],
-                  "Resource": {
-                    "Fn::GetAtt": [
-                      "Repository",
-                      "Arn"
-                    ]
-                  }
-                },
-                {
-                  "Effect": "Allow",
-                  "Action": "bedrock-agentcore:ListAgentRuntimes",
-                  "Resource": "*"
-                },
-                {
-                  "Effect": "Allow",
-                  "Action": [
-                    "bedrock-agentcore:CreateAgentRuntime",
-                    "bedrock-agentcore:UpdateAgentRuntime",
-                    "bedrock-agentcore:GetAgentRuntime"
-                  ],
-                  "Resource": {
-                    "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/document_agent_${Stage}-*"
-                  }
-                },
-                {
-                  "Effect": "Allow",
-                  "Action": "iam:PassRole",
-                  "Resource": {
-                    "Fn::GetAtt": [
-                      "RuntimeRole",
-                      "Arn"
-                    ]
-                  },
-                  "Condition": {
-                    "StringEquals": {
-                      "iam:PassedToService": "bedrock-agentcore.amazonaws.com"
-                    }
-                  }
-                },
-                {
-                  "Effect": "Allow",
-                  "Action": "iam:CreateServiceLinkedRole",
-                  "Resource": {
-                    "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/runtime-identity.bedrock-agentcore.amazonaws.com/*"
-                  },
-                  "Condition": {
-                    "StringEquals": {
-                      "iam:AWSServiceName": "runtime-identity.bedrock-agentcore.amazonaws.com"
-                    }
-                  }
-                },
-                {
-                  "Effect": "Allow",
-                  "Action": [
-                    "bedrock-agentcore:CreateAgentRuntimeEndpoint",
-                    "bedrock-agentcore:UpdateAgentRuntimeEndpoint",
-                    "bedrock-agentcore:GetAgentRuntimeEndpoint"
-                  ],
-                  "Resource": {
-                    "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/document_agent_${Stage}-*"
-                  }
-                },
-                {
-                  "Effect": "Allow",
-                  "Action": "bedrock-agentcore:InvokeAgentRuntime",
-                  "Resource": {
-                    "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/document_agent_${Stage}-*"
-                  }
-                }
-              ]
-            }
-          }
-        ]
-      }
-    },
     "ApprovalTable": {
       "Type": "AWS::DynamoDB::Table",
       "DeletionPolicy": "Retain",
@@ -351,17 +218,104 @@
           ]
         }
       }
+    },
+    "DeploymentPolicy": {
+      "Type": "AWS::IAM::ManagedPolicy",
+      "Properties": {
+        "Description": "Optional policy for an AWS operator identity to publish images and deploy this stage. No identity or external trust is created.",
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": "ecr:GetAuthorizationToken",
+              "Resource": "*"
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "ecr:BatchCheckLayerAvailability",
+                "ecr:InitiateLayerUpload",
+                "ecr:UploadLayerPart",
+                "ecr:CompleteLayerUpload",
+                "ecr:PutImage",
+                "ecr:BatchGetImage",
+                "ecr:DescribeImages"
+              ],
+              "Resource": {
+                "Fn::GetAtt": [
+                  "Repository",
+                  "Arn"
+                ]
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": "bedrock-agentcore:ListAgentRuntimes",
+              "Resource": "*"
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "bedrock-agentcore:CreateAgentRuntime",
+                "bedrock-agentcore:UpdateAgentRuntime",
+                "bedrock-agentcore:GetAgentRuntime"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/document_agent_${Stage}-*"
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": "iam:PassRole",
+              "Resource": {
+                "Fn::GetAtt": [
+                  "RuntimeRole",
+                  "Arn"
+                ]
+              },
+              "Condition": {
+                "StringEquals": {
+                  "iam:PassedToService": "bedrock-agentcore.amazonaws.com"
+                }
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": "iam:CreateServiceLinkedRole",
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/aws-service-role/runtime-identity.bedrock-agentcore.amazonaws.com/*"
+              },
+              "Condition": {
+                "StringEquals": {
+                  "iam:AWSServiceName": "runtime-identity.bedrock-agentcore.amazonaws.com"
+                }
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": [
+                "bedrock-agentcore:CreateAgentRuntimeEndpoint",
+                "bedrock-agentcore:UpdateAgentRuntimeEndpoint",
+                "bedrock-agentcore:GetAgentRuntimeEndpoint"
+              ],
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/document_agent_${Stage}-*"
+              }
+            },
+            {
+              "Effect": "Allow",
+              "Action": "bedrock-agentcore:InvokeAgentRuntime",
+              "Resource": {
+                "Fn::Sub": "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:runtime/document_agent_${Stage}-*"
+              }
+            }
+          ]
+        }
+      }
     }
   },
   "Outputs": {
-    "DeployRoleArn": {
-      "Value": {
-        "Fn::GetAtt": [
-          "DeployRole",
-          "Arn"
-        ]
-      }
-    },
     "RuntimeRoleArn": {
       "Value": {
         "Fn::GetAtt": [
@@ -386,6 +340,11 @@
     "BackendWritePolicyArn": {
       "Value": {
         "Ref": "BackendWritePolicy"
+      }
+    },
+    "DeploymentPolicyArn": {
+      "Value": {
+        "Ref": "DeploymentPolicy"
       }
     }
   }
